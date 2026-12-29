@@ -217,6 +217,22 @@ test("`op` is only a keyword in definitions", () => {
     ["op", "variable.other.readwrite"],
     ["y", "variable.other.readwrite"],
   ]);
+  // The same at the start of a line, but there is a space before the parenthesis.
+  check("let op = 1;\nop + (1 + x);\nop = (2);\n{ op * (y) }", [
+    ["op", "variable.other.readwrite"],
+    ["op", "variable.other.readwrite"],
+    ["+", "keyword.operator.arithmetic"],
+    ["x", "variable.other.readwrite"],
+    ["op", "variable.other.readwrite"],
+    ["=", "keyword.operator.assignment"],
+    ["op", "variable.other.readwrite"],
+    ["y", "variable.other.readwrite"],
+  ]);
+  check("op + (A, B) -> C;", [
+    ["op", "storage.type.operator"],
+    ["A", "entity.name.type"],
+    ["C", "entity.name.type"],
+  ]);
   check("module a { op -(A) -> B; op near(C, D); }\n/** x */ op +(E);\n  op *(F);", [
     ["op", "storage.type.operator"],
     ["-", "keyword.operator"],

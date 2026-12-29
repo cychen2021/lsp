@@ -155,9 +155,10 @@ repository:
         patterns:
           - include: "#parameters"
       # op +(int, int) -> int;
-      # `op` can be a variable in scripts, so only at the start of a statement.
+      # `op` can be a variable in scripts, so only at the start of a statement,
+      # and `op + (a);` is an expression because of the space before the parenthesis.
       - name: meta.operator.rhai
-        begin: '(?:^|(?<=[;{}]|\*/))\s*\b(op)\s+([^\s(]+)\s*(\()'
+        begin: '(?:^|(?<=[;{}]|\*/))\s*\b(op)\s+([^\s(]+)(?:\s+(?=\([^;{}]*\)\s*->))?(\()'
         end: '\)'
         beginCaptures:
           "1":
