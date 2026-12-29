@@ -18,7 +18,10 @@ export async function activate(context: vscode.ExtensionContext) {
   const syntaxTree = new SyntaxTreeProvider(context, () => client);
 
   registerCommands(context, () => client);
-  registerStandardLibrary(context, () => client);
+  const reloadStandardLibrary = registerStandardLibrary(
+    context,
+    () => client
+  );
 
   deactivated = false;
 
@@ -38,6 +41,9 @@ export async function activate(context: vscode.ExtensionContext) {
           active
         );
         syntaxTree.update();
+        if (active) {
+          reloadStandardLibrary();
+        }
       });
       await client.start();
     } catch (error) {

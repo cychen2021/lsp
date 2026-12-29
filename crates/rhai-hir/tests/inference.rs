@@ -401,15 +401,17 @@ fn closure_parameters() {
         &[STANDARD, BUILTIN, OPERATORS],
         "
 let ints = [1, 2];
-let mapped = ints.map(|a, a_i| a + 1);
+let mapped = ints.map(|ma| ma + 1);
+let chars = ['a'];
+chars.map(|a, a_i| a);
 let nested = [[1.5]].map(|b| b.map(|c| c));
 let filtered = ints.filter(|| { let d = this; true });
 ints.filter(|idx| { let e = this; true });
-ints.for_each(|f| { let g = this; });
-ints.reduce(|h, j, k| h + j, 0);
+chars.for_each(|f| { let g = this; });
+chars.reduce(|h, j, k| h + j, 0);
 ['a'].sort(|l, m| l < m);
 map(ints, |n| n);
-ints.zip(['a'], |o, p, q| o);
+[1.5].zip(['a'], |o, p, q| o);
 #{ x: 1, y: \"a\" }.filter(|r, s| true);
 #{ x: 1.5 }.filter(|t| { let u = this; true });
 #{}.filter(|v, w| true);
@@ -420,7 +422,8 @@ ints.map(ints, |z| z);
 fn f(array) { array.map(|aa, ab| aa); }
 ",
         &[
-            ("a", "int"),
+            ("ma", "int"),
+            ("a", "char"),
             ("a_i", "int"),
             ("mapped", "array"),
             ("b", "[float]"),
@@ -428,14 +431,14 @@ fn f(array) { array.map(|aa, ab| aa); }
             ("d", "int"),
             ("e", "?"),
             ("f", "int"),
-            ("g", "int"),
+            ("g", "char"),
             ("h", "?"),
-            ("j", "int"),
+            ("j", "char"),
             ("k", "int"),
             ("l", "char"),
             ("m", "char"),
             ("n", "int"),
-            ("o", "int"),
+            ("o", "float"),
             ("p", "char"),
             ("q", "int"),
             ("r", "string"),

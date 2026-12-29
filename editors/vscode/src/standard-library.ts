@@ -9,8 +9,12 @@ export function registerStandardLibrary(
   context: vscode.ExtensionContext,
   getClient: () => LanguageClient | undefined
 ) {
+  const changed = new vscode.EventEmitter<vscode.Uri>();
+
   context.subscriptions.push(
+    changed,
     vscode.workspace.registerTextDocumentContentProvider(STANDARD_SCHEME, {
+      onDidChange: changed.event,
       async provideTextDocumentContent(uri) {
         const params: Lsp.Client.RequestParams<"rhai/standardDefinitions"> = {
           uri: uri.toString(),
@@ -24,4 +28,13 @@ export function registerStandardLibrary(
       },
     })
   );
+
+  /** Load open files again, the server might not have been available. */
+  return () => {
+    for (const { uri } of vscode.workspace.textDocuments) {
+      if (uri.scheme === STANDARD_SCHEME) {
+        changed.fire(uri);
+      }
+    }
+  };
 }

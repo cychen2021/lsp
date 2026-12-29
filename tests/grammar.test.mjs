@@ -231,6 +231,7 @@ test("`op` is only a keyword in definitions", () => {
   check("op + (A, B) -> C;", [
     ["op", "storage.type.operator"],
     ["A", "entity.name.type"],
+    ["B", "entity.name.type"],
     ["C", "entity.name.type"],
   ]);
   check("module a { op -(A) -> B; op near(C, D); }\n/** x */ op +(E);\n  op *(F);", [
