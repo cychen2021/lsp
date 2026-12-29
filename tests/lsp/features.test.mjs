@@ -166,7 +166,8 @@ let arr = [];
 arr.pu$2;
 "a".$3
 let n = 1;
-n.$4on_int();`;
+n.$4on_int();
+foo.$5();`;
     const foo = await complete(source, 1);
     assert.deepEqual(names(foo).slice(0, 3), ["act", "name", "value"]);
     assert.ok(names(foo).includes("uses_this"));
@@ -192,6 +193,9 @@ n.$4on_int();`;
     const int = await complete(source, 4);
     const onInt = int.find(i => i.label === "on_int");
     assert.equal(onInt.textEdit.newText, "on_int");
+    const parens = await complete(source, 5);
+    const act = parens.find(i => i.label === "act");
+    assert.equal(act.insertText, undefined);
   });
 
   test("complete everything for unknown types", async () => {
@@ -305,10 +309,8 @@ len(x);`
     const document = client.open("unsaved.rhai", "$1unsaved();");
     assert.equal(await client.hover(document, 1), code("fn unsaved() -> ()"));
 
+    // The changes are discarded.
     client.notify("textDocument/didClose", { textDocument: { uri: open.uri } });
-    client.notify("workspace/didChangeWatchedFiles", {
-      changes: [{ uri: open.uri, type: 2 }],
-    });
     const again = client.open("saved.rhai", "$1new_foo();");
     await client.waitForDiagnostics(again.uri, d => d.length === 0);
     assert.match(await client.hover(again, 1), /new_foo/);

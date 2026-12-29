@@ -234,10 +234,12 @@ impl FieldAccess {
             return None;
         }
 
-        let has_args = ident
-            .as_ref()
-            .and_then(SyntaxToken::next_token)
-            .map_or(false, |t| t.kind() == SyntaxKind::PUNCT_PAREN_START);
+        let next = match &ident {
+            Some(ident) => ident.next_token(),
+            None => root.token_at_offset(offset).right_biased(),
+        };
+
+        let has_args = next.map_or(false, |t| t.kind() == SyntaxKind::PUNCT_PAREN_START);
 
         Some(Self {
             binary_expr: token
