@@ -1,3 +1,8 @@
 # Change Log
 
-## Unreleased
+## 0.1.0
+
+- Syntax of Rhai 1.28.
+- Completion, hover, signature help and go to definition for methods and properties.
+- Semantic highlighting for all names.
+- The language server is bundled for all platforms (WebAssembly), a native executable is still supported.

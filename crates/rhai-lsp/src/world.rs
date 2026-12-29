@@ -8,7 +8,11 @@ use arc_swap::ArcSwap;
 use lsp_async_stub::{rpc, util::Mapper};
 use lsp_types::Url;
 use once_cell::sync::Lazy;
-use rhai_common::{config::Config, environment::Environment, util::Normalize};
+use rhai_common::{
+    config::Config,
+    environment::Environment,
+    util::{file_url, Normalize},
+};
 use rhai_hir::{ty::Type, Hir};
 use rhai_rowan::{
     parser::{Operator, Parse, Parser},
@@ -63,6 +67,17 @@ impl<E: Environment> std::ops::DerefMut for Workspaces<E> {
     }
 }
 
+/// Whether the document is in the folder.
+fn contains(folder: &Url, document: &Url) -> bool {
+    let folder = folder.clone().normalize();
+    let document = document.clone().normalize();
+
+    document
+        .as_str()
+        .strip_prefix(folder.as_str().trim_end_matches('/'))
+        .map_or(false, |rest| rest.starts_with('/'))
+}
+
 impl<E: Environment> Workspaces<E> {
     #[must_use]
     pub fn get_detached(&self) -> &Workspace<E> {
@@ -74,12 +89,7 @@ impl<E: Environment> Workspaces<E> {
     pub fn by_document(&self, url: &Url) -> &Workspace<E> {
         self.0
             .iter()
-            .filter(|(key, _)| {
-                let normalized_url = (*key).clone().normalize();
-
-                url.as_str().starts_with(key.as_str())
-                    || url.as_str().starts_with(normalized_url.as_str())
-            })
+            .filter(|(key, _)| contains(key, url))
             .max_by(|(a, _), (b, _)| a.as_str().len().cmp(&b.as_str().len()))
             .map_or_else(
                 || {
@@ -94,13 +104,7 @@ impl<E: Environment> Workspaces<E> {
     pub fn by_document_mut(&mut self, url: &Url) -> &mut Workspace<E> {
         self.0
             .iter_mut()
-            .filter(|(key, _)| {
-                let normalized_url = (*key).clone().normalize();
-
-                url.as_str().starts_with(key.as_str())
-                    || url.as_str().starts_with(normalized_url.as_str())
-                    || *key == &*DEFAULT_WORKSPACE_URL
-            })
+            .filter(|(key, _)| contains(key, url) || *key == &*DEFAULT_WORKSPACE_URL)
             .max_by(|(a, _), (b, _)| a.as_str().len().cmp(&b.as_str().len()))
             .map(|(k, ws)| {
                 if k == &*DEFAULT_WORKSPACE_URL {
@@ -182,7 +186,7 @@ impl<E: Environment> Workspace<E> {
     }
 
     pub(crate) async fn load_all_files(&mut self) {
-        let includes = self.rhai_config.source.include.as_ref().unwrap();
+        let includes = self.rhai_config.source.include.as_deref().unwrap_or(&[]);
 
         let mut paths = Vec::new();
 
@@ -198,6 +202,7 @@ impl<E: Environment> Workspace<E> {
             paths.extend(pattern_paths);
         }
 
+        paths.sort();
         paths.dedup();
 
         let all = paths.len();
@@ -216,7 +221,13 @@ impl<E: Environment> Workspace<E> {
             }
             tracing::debug!(?path, "found file");
 
-            let document_url = Url::parse(&format!("file://{}", path.to_string_lossy())).unwrap();
+            let document_url = match file_url(&path) {
+                Some(url) => url,
+                None => {
+                    tracing::error!(?path, "invalid file path");
+                    continue;
+                }
+            };
 
             // It might have unsaved changes.
             if self.document(&document_url).map_or(false, |d| d.is_open) {

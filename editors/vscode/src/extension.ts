@@ -1,59 +1,75 @@
 import * as vscode from "vscode";
+import { State, type LanguageClient } from "vscode-languageclient/node";
 import { SyntaxTreeProvider } from "./syntax-tree";
-
 import { createClient } from "./client";
 import { getOutput } from "./util";
 import { registerCommands } from "./commands";
 
+let client: LanguageClient | undefined;
+let deactivated = false;
+
+// Starts and stops must not overlap, a client can't be stopped while it starts.
+let queue = Promise.resolve();
+
 export async function activate(context: vscode.ExtensionContext) {
-  try {
-    let c = await createClient(context);
+  context.subscriptions.push(getOutput());
 
-    const syntaxTreeProvider = new SyntaxTreeProvider(context, c);
+  const syntaxTree = new SyntaxTreeProvider(context, () => client);
 
-    const disposeProvider = vscode.window.registerTreeDataProvider(
-      "rhaiSyntaxTree",
-      syntaxTreeProvider
-    );
+  registerCommands(context, () => client);
 
-    syntaxTreeProvider.setEditor(vscode.window.activeTextEditor);
+  deactivated = false;
 
-    context.subscriptions.push(
-      disposeProvider,
-      vscode.window.onDidChangeActiveTextEditor(editor => {
-        if (!editor || editor.document.languageId !== "rhai") {
-          syntaxTreeProvider.setEditor(undefined);
-          return;
-        }
+  const restart = async () => {
+    if (deactivated) {
+      return;
+    }
 
-        syntaxTreeProvider.setEditor(editor);
-      }),
-      vscode.workspace.onDidChangeTextDocument(() => {
-        // Let the LSP parse the document.
-        setTimeout(() => {
-          syntaxTreeProvider.update();
-        }, 100);
-      })
-    );
-
-    c.registerProposedFeatures();
-
-    context.subscriptions.push(getOutput(), c.start());
-
-    registerCommands(context, c);
-    await c.onReady();
-
-    vscode.commands.executeCommand("setContext", "rhai.extensionActive", true);
-    context.subscriptions.push({
-      dispose: () => {
+    try {
+      await stop();
+      client = createClient(context);
+      client.onDidChangeState(({ newState }) => {
+        const active = newState === State.Running;
         vscode.commands.executeCommand(
           "setContext",
           "rhai.extensionActive",
-          false
+          active
         );
-      },
-    });
-  } catch (e) {
-    getOutput().appendLine(e.message);
-  }
+        syntaxTree.update();
+      });
+      await client.start();
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error);
+      getOutput().appendLine(message);
+      vscode.window.showErrorMessage(
+        `Failed to start the Rhai language server: ${message}`
+      );
+    }
+  };
+
+  const queueRestart = () => (queue = queue.then(restart));
+
+  context.subscriptions.push(
+    vscode.commands.registerCommand("rhai.restartServer", queueRestart),
+    vscode.workspace.onDidChangeConfiguration(event => {
+      if (event.affectsConfiguration("rhai.executable")) {
+        return queueRestart();
+      }
+    })
+  );
+
+  await queueRestart();
+}
+
+export function deactivate(): Promise<void> {
+  deactivated = true;
+  return (queue = queue.then(stop));
+}
+
+async function stop() {
+  const old = client;
+  client = undefined;
+
+  // It throws if it did not start successfully.
+  await old?.dispose().catch(() => {});
 }

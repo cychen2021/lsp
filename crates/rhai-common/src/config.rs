@@ -1,10 +1,10 @@
 use crate::{
     environment::Environment,
-    util::{GlobRule, Normalize},
+    util::{escape_glob, GlobRule, Normalize},
 };
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 #[derive(Debug, Default, Clone, Serialize, Deserialize, JsonSchema)]
 pub struct Config {
@@ -61,14 +61,14 @@ impl SourceConfig {
     }
 
     fn make_absolute(&mut self, e: &impl Environment, base: &Path) {
+        // The folder is not a pattern.
+        let base = base.to_path_buf().normalize();
+        let base = PathBuf::from(escape_glob(&base.to_string_lossy()));
+
         if let Some(included) = &mut self.include {
             for pat in included {
                 if !e.is_absolute(Path::new(pat)) {
-                    *pat = base
-                        .join(pat.as_str())
-                        .normalize()
-                        .to_string_lossy()
-                        .into_owned();
+                    *pat = base.join(pat.as_str()).to_string_lossy().into_owned();
                 }
             }
         }
@@ -76,11 +76,7 @@ impl SourceConfig {
         if let Some(excluded) = &mut self.exclude {
             for pat in excluded {
                 if !e.is_absolute(Path::new(pat)) {
-                    *pat = base
-                        .join(pat.as_str())
-                        .normalize()
-                        .to_string_lossy()
-                        .into_owned();
+                    *pat = base.join(pat.as_str()).to_string_lossy().into_owned();
                 }
             }
         }

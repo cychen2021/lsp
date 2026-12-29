@@ -2,20 +2,20 @@
   "name": "rhai",
   "displayName": "Rhai Language Support",
   "description": "Rhai Language Support",
-  "version": "0.0.0",
+  "version": "0.1.0",
   "publisher": "tamasfe",
   "author": {
     "name": "tamasfe"
   },
   "scripts": {
-    "vscode:prepublish": "yarn build",
-    "open-in-browser": "vscode-test-web --extensionDevelopmentPath=. .",
-    "build:syntax": "js-yaml syntax/rhai.tmLanguage.yaml > syntax/rhai.tmLanguage.json",
-    "build:node": "rollup -c rollup.config.js",
-    "build": "yarn build:syntax && yarn build:node"
+    "build": "node build.mjs",
+    "check": "tsc",
+    "package": "vsce package --no-dependencies --out rhai.vsix"
   },
   "repository": {
-    "url": "https://example.com"
+    "type": "git",
+    "url": "https://github.com/rhaiscript/lsp.git",
+    "directory": "editors/vscode"
   },
   "preview": true,
   "galleryBanner": {
@@ -24,16 +24,13 @@
   },
   "license": "SEE LICENSE IN LICENSE.md",
   "engines": {
-    "vscode": "^1.44.0"
+    "vscode": "^1.82.0"
   },
   "categories": [
     "Programming Languages",
     "Linters",
     "Formatters",
     "Other"
-  ],
-  "activationEvents": [
-    "onLanguage:rhai"
   ],
   "contributes": {
     "menus": {
@@ -48,6 +45,10 @@
       {
         "title": "Rhai: Show HIR",
         "command": "rhai.showHirDump"
+      },
+      {
+        "title": "Rhai: Restart Language Server",
+        "command": "rhai.restartServer"
       }
     ],
     "configuration": {
@@ -58,14 +59,14 @@
             "string",
             "null"
           ],
-          "scope": "resource",
-          "description": "Path to the Rhai executable.",
+          "scope": "machine-overridable",
+          "description": "Path to the native `rhai` executable, only used if `rhai.executable.bundled` is disabled. It is searched in the PATH by default.",
           "default": null
         },
         "rhai.executable.bundled": {
           "type": "boolean",
-          "scope": "resource",
-          "description": "Whether to use the bundled Rhai executable. The bundled executable does not accept extra arguments and only supports features related to the language server.",
+          "scope": "machine-overridable",
+          "description": "Use the bundled WebAssembly server. If it is disabled, a native `rhai` executable is started, see `rhai.executable.path`.",
           "default": true
         },
         "rhai.executable.environment": {
@@ -73,9 +74,9 @@
             "object",
             "null"
           ],
-          "scope": "resource",
-          "description": "Environment variables for the Rhai executable.",
-          "properties": {
+          "scope": "machine-overridable",
+          "description": "Environment variables for the server.",
+          "additionalProperties": {
             "type": "string"
           },
           "default": null
@@ -85,8 +86,8 @@
             "array",
             "null"
           ],
-          "scope": "resource",
-          "description": "Additional arguments for the Rhai executable.",
+          "scope": "machine-overridable",
+          "description": "Additional arguments for the native `rhai` executable.",
           "items": {
             "type": "string"
           },
@@ -97,6 +98,23 @@
           "scope": "resource",
           "description": "Set whether to include all available information in the HIR dump.",
           "default": true
+        },
+        "rhai.syntax.semanticTokens": {
+          "type": "boolean",
+          "scope": "resource",
+          "description": "Enable semantic highlighting.",
+          "default": true
+        },
+        "rhai.trace.server": {
+          "type": "string",
+          "enum": [
+            "off",
+            "messages",
+            "verbose"
+          ],
+          "scope": "window",
+          "description": "Log the communication between VS Code and the server.",
+          "default": "off"
         }
       }
     },
@@ -150,7 +168,47 @@
           "when": "rhai.extensionActive"
         }
       ]
-    }
+    },
+    "semanticTokenScopes": [
+      {
+        "language": "rhai",
+        "scopes": {
+          "namespace": [
+            "entity.name.namespace.rhai"
+          ],
+          "type": [
+            "entity.name.type.rhai"
+          ],
+          "type.defaultLibrary": [
+            "support.type.rhai"
+          ],
+          "parameter": [
+            "variable.parameter.rhai"
+          ],
+          "variable": [
+            "variable.other.readwrite.rhai"
+          ],
+          "variable.readonly": [
+            "variable.other.constant.rhai"
+          ],
+          "property": [
+            "variable.other.property.rhai"
+          ],
+          "function": [
+            "entity.name.function.rhai"
+          ],
+          "method": [
+            "entity.name.function.member.rhai"
+          ],
+          "keyword": [
+            "keyword.other.rhai"
+          ],
+          "operator": [
+            "keyword.operator.rhai"
+          ]
+        }
+      }
+    ]
   },
   "keywords": [
     "rhai",
@@ -162,28 +220,36 @@
     "workspace"
   ],
   "main": "./dist/extension.js",
-  "dependencies": {
-    "deep-equal": "^2.0.4",
-    "encoding": "^0.1.13",
-    "fast-glob": "^3.2.11",
-    "vscode-languageclient": "^7.0.0",
-    "which": "^2.0.2"
-  },
   "devDependencies": {
-    "@rhaiscript/core": "file:../../js/core",
-    "@rhaiscript/lsp": "file:../../js/lsp",
-    "@rollup/plugin-commonjs": "^22.0.2",
-    "@rollup/plugin-node-resolve": "^13.3.0",
-    "@rollup/plugin-replace": "^4.0.0",
-    "@types/deep-equal": "^1.0.1",
-    "@types/node": "^18.6.4",
-    "@types/vscode": "^1.44.0",
-    "@types/which": "^2.0.1",
-    "esbuild": "^0.13.2",
+    "@rhaiscript/core": "0.1.0",
+    "@rhaiscript/lsp": "0.1.0",
+    "@types/node": "^20.19.0",
+    "@types/vscode": "~1.82.0",
+    "@types/which": "^3.0.4",
+    "@vscode/vsce": "^3.9.2",
+    "esbuild": "^0.28.2",
+    "fast-glob": "^3.3.3",
     "js-yaml": "^4.1.0",
-    "rollup": "^2.77.2",
-    "rollup-plugin-esbuild": "^4.9.1",
-    "ts-node": "^8.10.2",
-    "typescript": "^4.0.5"
+    "typescript": "^5.9.3",
+    "vscode-languageclient": "^9.0.1",
+    "vscode-oniguruma": "^2.0.1",
+    "vscode-textmate": "^9.2.0",
+    "which": "^5.0.0"
+  },
+  "activationEvents": [
+    "onLanguage:rhai"
+  ],
+  "capabilities": {
+    "untrustedWorkspaces": {
+      "supported": "limited",
+      "description": "Settings of the workspace that change the executable are ignored.",
+      "restrictedConfigurations": [
+        "rhai.executable.path",
+        "rhai.executable.bundled",
+        "rhai.executable.environment",
+        "rhai.executable.extraArgs"
+      ]
+    },
+    "virtualWorkspaces": false
   }
 }

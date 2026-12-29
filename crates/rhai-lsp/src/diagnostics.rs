@@ -40,44 +40,21 @@ pub(crate) async fn publish_diagnostics<E: Environment>(
     };
 
     collect_syntax_errors(doc, &mut diags);
+
+    // Everything is sent at once, otherwise the errors would disappear for a moment.
+    if diags.is_empty() {
+        collect_hir_errors(&document_url.clone().normalize(), doc, &ws.hir, &mut diags);
+    }
     drop(workspaces);
 
     context
         .write_notification::<notification::PublishDiagnostics, _>(Some(PublishDiagnosticsParams {
-            uri: document_url.clone(),
-            diagnostics: diags.clone(),
+            uri: document_url,
+            diagnostics: diags,
             version: None,
         }))
         .await
         .unwrap_or_else(|err| tracing::error!("{err}"));
-
-    if !diags.is_empty() {
-        return;
-    }
-
-    let workspaces = context.workspaces.read().await;
-    let ws = workspaces.by_document(&document_url);
-
-    let doc = match ws.document(&document_url) {
-        Ok(doc) => doc,
-        Err(_) => return,
-    };
-
-    collect_hir_errors(&document_url.clone().normalize(), doc, &ws.hir, &mut diags);
-    drop(workspaces);
-
-    context.clone().env.spawn_local(async move {
-        context
-            .write_notification::<notification::PublishDiagnostics, _>(Some(
-                PublishDiagnosticsParams {
-                    uri: document_url.clone(),
-                    diagnostics: diags.clone(),
-                    version: None,
-                },
-            ))
-            .await
-            .unwrap_or_else(|err| tracing::error!("{err}"));
-    });
 }
 
 #[tracing::instrument(skip_all)]

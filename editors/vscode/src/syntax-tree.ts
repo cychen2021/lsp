@@ -1,6 +1,6 @@
 import * as vscode from "vscode";
-import * as client from "vscode-languageclient/node";
-import { Lsp } from "@rhaiscript/core";
+import { State, type LanguageClient } from "vscode-languageclient/node";
+import type { Lsp } from "@rhaiscript/core";
 
 export class SyntaxTreeProvider
   implements vscode.TreeDataProvider<SyntaxTreeItem>
@@ -20,8 +20,16 @@ export class SyntaxTreeProvider
   > = this._onDidChangeTreeData.event;
 
   setEditor(editor?: vscode.TextEditor): void {
-    this.editor = editor;
+    this.editor = editor?.document.languageId === "rhai" ? editor : undefined;
     this.update();
+  }
+
+  private timeout?: NodeJS.Timeout;
+
+  /** The server needs some time to parse the document. */
+  private scheduleUpdate(delay: number): void {
+    clearTimeout(this.timeout);
+    this.timeout = setTimeout(() => this.update(), delay);
   }
 
   update(): void {
@@ -31,9 +39,22 @@ export class SyntaxTreeProvider
 
   constructor(
     context: vscode.ExtensionContext,
-    private readonly client: client.LanguageClient
+    private readonly getClient: () => LanguageClient | undefined
   ) {
+    this.setEditor(vscode.window.activeTextEditor);
+
     context.subscriptions.push(
+      this.syntaxDecorationType,
+      this._onDidChangeTreeData,
+      vscode.window.registerTreeDataProvider("rhaiSyntaxTree", this),
+      vscode.window.onDidChangeActiveTextEditor(editor =>
+        this.setEditor(editor)
+      ),
+      vscode.workspace.onDidChangeTextDocument(event => {
+        if (event.document === this.editor?.document) {
+          this.scheduleUpdate(100);
+        }
+      }),
       vscode.commands.registerCommand(
         "highlightRhaiSyntax",
         async (textRange: [number, number]) => {
@@ -46,11 +67,11 @@ export class SyntaxTreeProvider
             ranges: [textRange],
           };
 
-          const res = await this.client.sendRequest<
+          const res = await this.getClient()?.sendRequest<
             Lsp.Client.RequestResponse<"rhai/convertOffsets">
           >("rhai/convertOffsets", params);
 
-          const lspRange = res.ranges?.[0];
+          const lspRange = res?.ranges?.[0];
 
           if (lspRange) {
             const range = new vscode.Range(
@@ -85,24 +106,21 @@ export class SyntaxTreeProvider
       return [];
     }
 
-    await this.client.onReady();
+    if (this.getClient()?.state !== State.Running) {
+      return [];
+    }
 
     const params: Lsp.Client.RequestParams<"rhai/syntaxTree"> = {
       uri: this.editor.document.uri.toString(),
     };
 
-    const res = await this.client.sendRequest<
+    const res = await this.getClient()?.sendRequest<
       Lsp.Client.RequestResponse<"rhai/syntaxTree">
     >("rhai/syntaxTree", params);
 
     if (!res) {
-      // Try again, the document is probably not yet parsed.
-      //
-      // safety: Endlessly looping here is fine, at this point
-      //  the editor is guaranteed to be "rhai", and we will eventually get a tree.
-      setTimeout(() => {
-        this.update();
-      }, 300);
+      // The document is probably not parsed yet.
+      this.scheduleUpdate(300);
       return [];
     }
 

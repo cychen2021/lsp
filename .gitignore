@@ -3,3 +3,4 @@ target
 yarn-error.log
 .vscode
 .cargo/config.toml
+node_modules

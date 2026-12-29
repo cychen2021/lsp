@@ -18,10 +18,17 @@ pub async fn configuration_change<E: Environment>(
         Some(p) => p,
     };
 
+    // Clients such as VS Code include the name of the section.
+    let init_config = context.init_config.load();
+    let settings = p
+        .settings
+        .get(&init_config.configuration_section)
+        .unwrap_or(&p.settings);
+
     let mut workspaces = context.workspaces.write().await;
 
     for (_, ws) in workspaces.iter_mut() {
-        if let Err(error) = ws.config.update_from_json(&p.settings) {
+        if let Err(error) = ws.config.update_from_json(settings) {
             tracing::error!(?error, "invalid configuration");
         }
     }

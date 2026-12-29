@@ -30,8 +30,7 @@ jobs:
       - uses: Swatinem/rust-cache@v2
       - run: cargo test --workspace --locked
       - run: cargo build -p rhai-cli --locked
-      - run: node --test tests/lsp/*.test.mjs
-        shell: bash
+      - run: node tests/lsp/run.mjs stdio
 
   # Generates definition files with the actual engine.
   definitions:
@@ -55,13 +54,34 @@ jobs:
       - run: cargo clippy --workspace --all-targets --locked
       - run: cargo fmt --all --check
 
-  wasm:
-    runs-on: ubuntu-latest
+  # The extension with the WebAssembly server.
+  extension:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4
       - run: rustup toolchain install stable --profile minimal --target wasm32-unknown-unknown && rustup default stable
       - uses: Swatinem/rust-cache@v2
         with:
-          workspaces: crates/rhai-wasm
-      - run: cargo check --locked --target wasm32-unknown-unknown
-        working-directory: crates/rhai-wasm
+          workspaces: |
+            crates/rhai-wasm -> ../../target/wasm-release
+      - uses: actions/cache@v4
+        with:
+          path: target/tools
+          key: tools-${{ runner.os }}-${{ hashFiles('crates/rhai-wasm/Cargo.lock') }}
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm run vsix
+      - run: npm run check -w editors/vscode
+      - run: npm test
+      - uses: actions/upload-artifact@v4
+        if: matrix.os == 'ubuntu-latest'
+        with:
+          name: rhai.vsix
+          path: editors/vscode/rhai.vsix
+          if-no-files-found: error
