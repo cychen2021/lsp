@@ -371,3 +371,25 @@ fn removed_definitions() {
     hir.resolve_all();
     assert_eq!(type_of(&hir, "array"), "array");
 }
+
+#[test]
+fn recursive_aliases() {
+    let mut hir = Hir::new();
+    hir.add_source(
+        &"file:///a.d.rhai".parse().unwrap(),
+        &Parser::new(
+            "module static; type A = B; type B = A; fn a() -> A; fn b() -> B; fn c(x: A); fn c(x: B);",
+        )
+        .parse_def()
+        .into_syntax(),
+    );
+    hir.add_source(
+        &"file:///a.rhai".parse().unwrap(),
+        &Parser::new(
+            "let x = if true { a() } else { b() }; let y = [a(), b()]; c(a()); a() == b();",
+        )
+        .parse_script()
+        .into_syntax(),
+    );
+    hir.resolve_all();
+}

@@ -21,13 +21,17 @@ impl Type {
         }
 
         let this = &hir[self];
+        let other_ty = other;
         let other = &hir[other];
 
         match (&this.kind, &other.kind) {
             (TypeKind::Unknown, TypeKind::Unknown) => true,
             (TypeKind::Unknown, _) | (_, TypeKind::Unknown) => !exact,
             (TypeKind::Unresolved(ty1), TypeKind::Unresolved(ty2)) => ty1 == ty2,
-            (TypeKind::Alias(_, ty1), TypeKind::Alias(_, ty2)) => ty1.is(hir, *ty2, true),
+            // Aliases might be recursive.
+            (TypeKind::Alias(..), TypeKind::Alias(..)) => {
+                hir.unalias(self).is(hir, hir.unalias(other_ty), true)
+            }
             (TypeKind::Array(arr1), TypeKind::Array(arr2)) => arr1.items.is(hir, arr2.items, true),
             (TypeKind::Fn(f1), TypeKind::Fn(f2)) => {
                 f1.params.len() == f2.params.len()
