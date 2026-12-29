@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { after, before, describe, test } from "node:test";
+import { after, afterEach, before, describe, test } from "node:test";
 import { Client } from "./client.mjs";
 
 describe("semantic tokens", () => {
@@ -208,5 +208,39 @@ fn f() { injected }`,
     assert.deepEqual(await range(1, 7, 1, 9), []);
     assert.deepEqual(await range(0, 0, 100, 0), await full(document));
     assert.deepEqual(await range(50, 0, 100, 0), []);
+  });
+});
+
+describe("the setting for semantic tokens", () => {
+  /** @type {Client} */
+  let client;
+  afterEach(() => client.stop());
+
+  const config = semanticTokens => ({ syntax: { semanticTokens } });
+  const tokens = () => {
+    const { uri } = client.open("tokens.rhai", "let a = 1;");
+    return client.request("textDocument/semanticTokens/full", {
+      textDocument: { uri },
+    });
+  };
+
+  test("at the start", async () => {
+    client = await Client.start({}, { config: config(false) });
+    assert.equal(await tokens(), null);
+  });
+
+  test("changes", async () => {
+    client = await Client.start({}, { config: config(true) });
+    assert.ok((await tokens()).data.length > 0);
+
+    // VS Code sends the name of the section, some clients don't.
+    for (const settings of [s => ({ rhai: s }), s => s]) {
+      for (const enabled of [false, true]) {
+        client.notify("workspace/didChangeConfiguration", {
+          settings: settings(config(enabled)),
+        });
+        assert.equal((await tokens()) !== null, enabled);
+      }
+    }
   });
 });

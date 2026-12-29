@@ -206,6 +206,31 @@ module sub { fn inner(); }`,
     ]
   ));
 
+test("`op` is only a keyword in definitions", () => {
+  check("let r = op + (1 + x);\nlet s = [op * (2)]; a = op - (y);", [
+    ["op", "variable.other.readwrite"],
+    ["+", "keyword.operator.arithmetic"],
+    ["1", "constant.numeric"],
+    ["x", "variable.other.readwrite"],
+    ["op", "variable.other.readwrite"],
+    ["2", "constant.numeric"],
+    ["op", "variable.other.readwrite"],
+    ["y", "variable.other.readwrite"],
+  ]);
+  check("module a { op -(A) -> B; op near(C, D); }\n/** x */ op +(E);\n  op *(F);", [
+    ["op", "storage.type.operator"],
+    ["-", "keyword.operator"],
+    ["A", "entity.name.type"],
+    ["op", "storage.type.operator"],
+    ["near", "keyword.operator"],
+    ["D", "entity.name.type"],
+    ["op", "storage.type.operator"],
+    ["E", "entity.name.type"],
+    ["op", "storage.type.operator"],
+    ["F", "entity.name.type"],
+  ]);
+});
+
 // If something is not closed, the rest of the file has the wrong color.
 test("nothing is left open in the test data", () => {
   const files = fs

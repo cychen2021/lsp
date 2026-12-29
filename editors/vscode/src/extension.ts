@@ -6,6 +6,10 @@ import { getOutput } from "./util";
 import { registerCommands } from "./commands";
 
 let client: LanguageClient | undefined;
+let deactivated = false;
+
+// Starts and stops must not overlap, a client can't be stopped while it starts.
+let queue = Promise.resolve();
 
 export async function activate(context: vscode.ExtensionContext) {
   context.subscriptions.push(getOutput());
@@ -14,7 +18,13 @@ export async function activate(context: vscode.ExtensionContext) {
 
   registerCommands(context, () => client);
 
+  deactivated = false;
+
   const restart = async () => {
+    if (deactivated) {
+      return;
+    }
+
     try {
       await stop();
       client = createClient(context);
@@ -37,8 +47,6 @@ export async function activate(context: vscode.ExtensionContext) {
     }
   };
 
-  // Restarts must not overlap.
-  let queue = Promise.resolve();
   const queueRestart = () => (queue = queue.then(restart));
 
   context.subscriptions.push(
@@ -53,8 +61,9 @@ export async function activate(context: vscode.ExtensionContext) {
   await queueRestart();
 }
 
-export async function deactivate() {
-  await stop();
+export function deactivate(): Promise<void> {
+  deactivated = true;
+  return (queue = queue.then(stop));
 }
 
 async function stop() {

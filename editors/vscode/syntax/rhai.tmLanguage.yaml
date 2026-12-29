@@ -155,8 +155,9 @@ repository:
         patterns:
           - include: "#parameters"
       # op +(int, int) -> int;
+      # `op` can be a variable in scripts, so only at the start of a statement.
       - name: meta.operator.rhai
-        begin: '\b(op)\s+([^\s(]+)\s*(\()'
+        begin: '(?:^|(?<=[;{}]|\*/))\s*\b(op)\s+([^\s(]+)\s*(\()'
         end: '\)'
         beginCaptures:
           "1":

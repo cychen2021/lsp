@@ -35,6 +35,19 @@ describe("workspaces", () => {
     assert.ok(fs.existsSync(new URL(uri)), uri);
   });
 
+  test(
+    "backslashes in folder names",
+    { skip: process.platform === "win32" },
+    async () => {
+      client = await Client.start(
+        { "types.d.rhai": definition },
+        { folder: "a\\b \\[c]" }
+      );
+      const uri = await checkDiscovery();
+      assert.ok(fs.existsSync(new URL(uri)), uri);
+    }
+  );
+
   test("clients that encode more than necessary", async () => {
     client = await Client.start({ "types.d.rhai": definition });
     // VS Code does this: file:///c%3A/...
@@ -97,6 +110,13 @@ exclude = ["src/ignored/**"]`,
       changes: [{ uri: client.uri("new.d.rhai"), type: 1 }],
     });
     await client.waitForDiagnostics(uri, d => d.length === 0);
+  });
+
+  test("diagnostics are complete, there is no empty list before them", async () => {
+    client = await Client.start({});
+    const { uri } = client.open("main.rhai", "unknown();");
+    await client.waitForDiagnostics(uri, () => true);
+    assert.equal(client.diagnostics.get(uri).length, 1);
   });
 
   test("formatting", async () => {

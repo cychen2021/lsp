@@ -149,6 +149,9 @@ pub fn escape_glob(path: &str) -> String {
             '*' | '?' | '[' | ']' | '{' | '}' | '(' | ')' | '!' | '+' | '@' | '|'
         ) {
             escaped.extend(['[', c, ']']);
+        } else if c == '\\' {
+            // Twice, as it escapes the next character in some implementations.
+            escaped.push_str(r"[\\]");
         } else {
             escaped.push(c);
         }
@@ -210,5 +213,14 @@ mod tests {
             assert!(rule.is_match(format!("{path}/x/y.rhai")), "{path}");
             assert!(!rule.is_match("/a bb/y.rhai"));
         }
+    }
+
+    // It is a separator on Windows, and replaced before patterns are created.
+    #[cfg(not(windows))]
+    #[test]
+    fn escaped_backslashes() {
+        let rule = GlobRule::new([format!("{}/*", escape_glob(r"/a\b \[c]"))], [""; 0]).unwrap();
+        assert!(rule.is_match(r"/a\b \[c]/y.rhai"));
+        assert!(!rule.is_match("/ab [c]/y.rhai"));
     }
 }
