@@ -463,3 +463,196 @@ let a = \1;
 1.true
 
 1.let()
+
+x || |y| y.a
+
+x || |y| f(y)
+
+x || |y| m::a
+
+x || |y| { let a=1; a }
+
+x || |y| |z| y
+
+fn f(){ x || || this }
+
+x || |y| `${y}`
+
+x || |y| #{a: y}
+
+x || |y| f!(y)
+
+x || |y| a()
+
+x || |y| Fn("a")
+
+x || |y| { for a in y { a } }
+
+x || |y| { try {} catch(a) { a } }
+
+x || |y| { import "q" as a; a::b }
+
+x || |y| global::a
+
+x || |y| {let z = |w| w; z}
+
+x || |y| is_def_var("a")
+
+x || |y| y?.a
+
+x || |y| {export y as a}
+
+switch 1 { |x| a => 1 }
+
+switch 1 { |x| x => 1 }
+
+switch 1 { [|x| x] => 1 }
+
+switch 1 { [|x| a] => 1 }
+
+switch 1 { |x|; => 1 }
+
+let a = |x| ; b
+
+|x| ; b
+
+{ |x|; b }
+
+|x|; ()
+
+|x|;(1)
+
+let f = |x|
+; f
+
+a = |x|; b
+
+foo(|| ; + 1)
+
+!|x|; + 1
+
+-|x|; + 1
+
+a + |x|; + 1
+
+a + |x|; b
+
+|x| |y|; + 1
+
+foo(|x| |y|; + 1)
+
+1._
+
+1..
+
+1...x
+
+1.._
+
+0x1....
+
+1_....2
+
+1.......2
+
+[1....]
+
+1....
+
+a[1....2]
+
+(m)::
+
+(m).a::b
+
+(let)::b
+
+(m;)::b
+
+(m,n)::b
+
+()::b
+
+(`a`)::b
+
+(|x| m)::b
+
+x.(m)::b
+
+x.y::b
+
+(m)::print()
+
+(m)::a {}
+
+(m)::1
+
+(m)::a!
+
+(-m)::a
+
+(m())::a
+
+(m)?::a
+
+export (m)::a
+
+(m)[0]::a
+
+(m)::(a)
+
+(m)::(a)::b
+
+m::(a)::b
+
+(m)::a()()
+
+x || |y| (a::c)::b
+
+x || |y| a!()
+
+x || |y| y[0].a
+
+x || |y| {fn q(){a}}
+
+|x|; - 1
+
+foo(|x|; - 1)
+
+|x|; /*c*/ + 1
+
+switch 1 { (|x| x) => 1 }
+
+1...
+
+1. ...
+
+[1...]
+
+a....5
+
+1..=
+
+1...foo()
+
+!in
+
+1 !in 1....2
+
+while (|x| x) {}
+
+do {} while |x| x
+
+switch 1 {1 if |x| x => 1}
+
+|a| {1} || 2
+
+|a| if a {1} else {2} && b
+
+|a| if a {1} else {2} && c || |z| z
+
+(m)::this
+
+(m)::in
+
+fn f(){ x || |y| this.a }

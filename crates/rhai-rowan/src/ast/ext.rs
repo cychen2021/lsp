@@ -165,12 +165,7 @@ impl super::Path {
     pub fn segments(&self) -> impl Iterator<Item = SyntaxToken> {
         self.syntax()
             .descendants_with_tokens()
-            .filter(|t| {
-                t.kind() != SyntaxKind::PUNCT_COLON2
-                    && t.kind() != SyntaxKind::WHITESPACE
-                    && t.kind() != SyntaxKind::COMMENT_BLOCK
-                    && t.kind() != SyntaxKind::COMMENT_LINE
-            })
+            .filter(|t| t.kind() == SyntaxKind::IDENT)
             .filter_map(SyntaxElement::into_token)
     }
 }

@@ -3,6 +3,7 @@
 #![deny(unreachable_patterns)]
 
 use logos::Logos;
+use rowan::Checkpoint;
 
 use super::context::Context;
 use crate::parser::ParseErrorKind;
@@ -308,6 +309,9 @@ enum ExprPosition {
 fn parse_expr_bp(ctx: &mut Context, min_bp: u8, position: ExprPosition) {
     let after_dot = position == ExprPosition::Property;
 
+    // This is only about the end of an expression.
+    ctx.reset_after_semicolon();
+
     ctx.start_node(EXPR);
 
     let expr_start = ctx.checkpoint();
@@ -365,6 +369,12 @@ fn parse_expr_bp(ctx: &mut Context, min_bp: u8, position: ExprPosition) {
         T!["("] => {
             parse_expr_paren(ctx);
             callable = ctx.callable_expr();
+            // The first part of a path can be in parentheses, e.g. `(a)::b`.
+            if callable && ctx.token() == Some(T!["::"]) {
+                parse_path_segments(ctx, expr_start);
+                ctx.start_node_at(expr_start, EXPR_PATH);
+                ctx.finish_node();
+            }
         }
         T!["["] => parse_expr_array(ctx),
         LIT_INT | LIT_FLOAT | LIT_BOOL | LIT_STR | LIT_CHAR | __TEMP_STR_TEMPLATE_START => {
@@ -422,6 +432,8 @@ fn parse_expr_bp(ctx: &mut Context, min_bp: u8, position: ExprPosition) {
             )
             | None => break,
             Some(T!["if"]) if ctx.switch_pat_expr() => break,
+            // After a closure with an empty body, e.g. `|x|; + 1`.
+            Some(T!["+"] | T!["-"]) if ctx.after_semicolon() => break,
             Some(t) => t,
         };
 
@@ -579,18 +591,7 @@ pub fn parse_expr_path_or_ident(ctx: &mut Context) {
 
     let expr_kind = match ctx.token() {
         Some(T!["::"]) => {
-            ctx.start_node_at(start, PATH);
-            ctx.eat();
-            loop {
-                expect_token!(ctx in node, T!["ident"]);
-                if let Some(T!["::"]) = ctx.token() {
-                    ctx.eat();
-                } else {
-                    ctx.finish_node();
-                    break;
-                }
-            }
-
+            parse_path_segments(ctx, start);
             EXPR_PATH
         }
         Some(_) | None => EXPR_IDENT,
@@ -598,6 +599,21 @@ pub fn parse_expr_path_or_ident(ctx: &mut Context) {
 
     ctx.start_node_at(start, expr_kind);
     ctx.finish_node();
+}
+
+/// Parse the rest of a path, starting with the first `::`.
+fn parse_path_segments(ctx: &mut Context, start: Checkpoint) {
+    ctx.start_node_at(start, PATH);
+    ctx.eat();
+    loop {
+        expect_token!(ctx in node, T!["ident"]);
+        if let Some(T!["::"]) = ctx.token() {
+            ctx.eat();
+        } else {
+            ctx.finish_node();
+            break;
+        }
+    }
 }
 
 /// Parse an ident expression ([`ExprIdent`](`crate::ast::generated::ExprIdent`)).

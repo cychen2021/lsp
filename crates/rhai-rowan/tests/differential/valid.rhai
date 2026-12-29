@@ -199,3 +199,162 @@ if a { } else if b { } else { }
 true.foo; 'c'.foo(); ().foo(); 1.5.foo();
 
 let print_ = 1; let is_ = 2; let _a = 3; let __b1 = 4;
+
+x || |y| a
+
+x || |y| { a; let a=1; }
+
+x || |y| |z| a
+
+x || |y| `${a}`
+
+x || |y| a.call()
+
+x || |y| a = 1
+
+x || |y| { for a in y { b } }
+
+x || |y| { {let a=1;} a }
+
+x || |y| (a)::b
+
+x || |y| { switch y { 1 if a => 2, _ => 3 } }
+
+x || |y| {let z = |w| a; z}
+
+const C=1; x || |y| C
+
+x || |y| y[a]
+
+x || |y| x
+
+x || |y| type_of(a)
+
+x || |y| y.f(a)
+
+x || |y| { let y = a; }
+
+if |x| a {}
+
+!|x|x && y
+
+[1][|x| x]
+
+#{}[|x| x]
+
+"a"[|x| x]
+
+1[|x| x]
+
+[1][|x| a]
+
+a[|x| x]
+
+(|x| x)[1]
+
+for x in |y| y {}
+
+for x in |y| a {}
+
+|x|;
+
+|x|; |y| y
+
+fn f() { |x|; }
+
+switch 1 { 1 => |x|;, _ => 2}
+
+switch 1 { 1 => |x|;}
+
+(|x| ;).a
+
+|x|; .a
+
+|x|;[1]
+
+if a { |x|; }
+
+foo(|| ;)
+
+a + |x|;
+
+|x| |y|;
+
+1..5
+
+1.. 5
+
+1.. ..5
+
+1 .. ..5
+
+..  ..5
+
+(global)
+
+(m::a)
+
+((m)::a)::b
+
+(m)::a.c
+
+(m)
+::a
+
+( /*c*/ m)::a
+
+(m)::a::f()
+
+foo((m)::a)
+
+if (m)::a {}
+
+fn f(){(m)::a}
+
+1 + (m) :: a * 2
+
+-(m)::a
+
+(m)::a += 1
+
+switch (m)::a {}
+
+(m::a)()
+
+x || |y| (a)()
+
+x || |y| (a)(1)
+
+x || |y| ((a))::b
+
+x || |y| a?[0]
+
+x || |y| #{b: a}
+
+x || |y| -a
+
+x || |y| a.b
+
+(m)::a = 1
+
+(m)::a::b(1)
+
+((m)::a)::b(1)
+
+|x|; * 1
+
+foo(|x|; * 1)
+
+switch 1 { Fn("a") => 1 }
+
+1..=5
+
+let x = 1..; x
+
+while (|x| a) {}
+
+(m) ::a
+
+(  m  )  ::  a
+
+{ (m)::a }

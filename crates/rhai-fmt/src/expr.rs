@@ -420,6 +420,19 @@ impl<S: Write> Formatter<S> {
             }
         }
         self.word("|")?;
+
+        // The body can be an empty statement: `|x|;`
+        let is_empty = expr
+            .syntax()
+            .children_with_tokens()
+            .any(|t| t.kind() == SyntaxKind::PUNCT_SEMI);
+
+        if is_empty {
+            self.word(";")?;
+            self.end();
+            return Ok(());
+        }
+
         self.space();
         self.offset(-1);
         self.end();

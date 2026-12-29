@@ -42,6 +42,8 @@ pub struct Context<'src> {
     /// The last parsed expression was a variable or a path (possibly in parentheses),
     /// only these can be called.
     callable_expr: bool,
+    /// The last significant token was `;`.
+    after_semicolon: bool,
 
     last_error_range: Option<TextRange>,
     same_error_count: usize,
@@ -62,6 +64,7 @@ impl<'src> Context<'src> {
             switch_pat_expr: false,
             nested: false,
             callable_expr: false,
+            after_semicolon: false,
             last_error_range: None,
             same_error_count: 0,
         }
@@ -113,6 +116,14 @@ impl<'src> Context<'src> {
                     | __AMBIGUOUS_INTEGER_AND_IDENT
                     | __AMBIGUOUS_NOT_AND_IDENT),
                 ) => {
+                    // `1...` is an integer and the reserved operator `...`.
+                    if t == __AMBIGUOUS_INTEGER_AND_RANGE
+                        && self.lexer.slice().ends_with("..")
+                        && self.lexer.remainder().starts_with('.')
+                    {
+                        self.lexer.bump(1);
+                    }
+
                     self.ambiguous_tokens = Some(AmbiguousTokens::new(
                         t,
                         self.lexer.slice(),
@@ -158,6 +169,15 @@ impl<'src> Context<'src> {
         self.callable_expr
     }
 
+    /// `+` and `-` are always unary operators after `;`, just like in Rhai.
+    pub(crate) fn after_semicolon(&self) -> bool {
+        self.after_semicolon
+    }
+
+    pub(crate) fn reset_after_semicolon(&mut self) {
+        self.after_semicolon = false;
+    }
+
     pub(crate) fn set_callable_expr(&mut self, v: bool) {
         self.callable_expr = v;
     }
@@ -200,6 +220,12 @@ impl<'src> Context<'src> {
                     .map_or_else(|| self.lexer.slice(), AmbiguousTokens::slice),
             );
             self.last_token = Some(t);
+            if !matches!(
+                t,
+                WHITESPACE | COMMENT_BLOCK | COMMENT_LINE | COMMENT_BLOCK_DOC | COMMENT_LINE_DOC
+            ) {
+                self.after_semicolon = t == PUNCT_SEMI;
+            }
         }
         self.current_token = None;
     }

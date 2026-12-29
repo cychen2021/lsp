@@ -143,7 +143,12 @@ fn is_preserved(original: &SyntaxNode, formatted: &str) -> bool {
 fn significant_tokens(node: &SyntaxNode) -> impl Iterator<Item = (SyntaxKind, String)> {
     node.descendants_with_tokens()
         .filter_map(SyntaxElement::into_token)
-        .filter(|t| !matches!(t.kind(), WHITESPACE | PUNCT_COMMA | PUNCT_SEMI))
+        .filter(|t| match t.kind() {
+            WHITESPACE | PUNCT_COMMA => false,
+            // It is the body of the closure in `|x|;`.
+            PUNCT_SEMI => t.parent().map_or(false, |p| p.kind() == EXPR_CLOSURE),
+            _ => true,
+        })
         .map(|t| {
             let text = match t.kind() {
                 COMMENT_LINE | COMMENT_LINE_DOC | COMMENT_BLOCK | COMMENT_BLOCK_DOC => {
