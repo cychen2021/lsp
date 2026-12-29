@@ -1,6 +1,9 @@
 use std::io::{self, Write};
 
-use rhai_rowan::ast::{AstNode, Item, Stmt};
+use rhai_rowan::{
+    ast::{AstNode, Item, Stmt},
+    syntax::SyntaxElement,
+};
 
 use crate::{algorithm::Formatter, util::ScopedStatic};
 
@@ -13,6 +16,17 @@ impl<S: Write> Formatter<S> {
     }
 
     pub(crate) fn fmt_item(&mut self, item: Item) -> io::Result<()> {
+        let syntax = item.syntax();
+        if self.verbatim.contains(&syntax.text_range()) {
+            for token in syntax
+                .descendants_with_tokens()
+                .filter_map(SyntaxElement::into_token)
+            {
+                self.word(token.static_text())?;
+            }
+            return Ok(());
+        }
+
         self.cbox(0);
 
         for doc in item.docs() {

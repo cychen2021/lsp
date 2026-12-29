@@ -88,6 +88,9 @@ impl<S: Write> Formatter<S> {
             Expr::While(expr) => {
                 self.fmt_expr_while(expr)?;
             }
+            Expr::Do(expr) => {
+                self.fmt_expr_do(expr)?;
+            }
             Expr::Break(expr) => {
                 self.fmt_expr_break(expr)?;
             }
@@ -215,6 +218,10 @@ impl<S: Write> Formatter<S> {
             self.word("private ")?;
         }
         self.word("fn ")?;
+        if let Some(ty) = expr.ty().and_then(|ty| ty.name_token()) {
+            self.word(ty.static_text())?;
+            self.word(".")?;
+        }
         if let Some(ident) = expr.ident_token() {
             self.word(ident.static_text())?;
         }
@@ -334,6 +341,22 @@ impl<S: Write> Formatter<S> {
         Ok(())
     }
 
+    pub(crate) fn fmt_expr_do(&mut self, expr: rhai_rowan::ast::ExprDo) -> Result<(), io::Error> {
+        self.word("do ")?;
+        if let Some(body) = expr.loop_body() {
+            self.fmt_expr_block(body, true, false)?;
+        }
+        self.word(if expr.is_until() {
+            " until "
+        } else {
+            " while "
+        })?;
+        if let Some(cond) = expr.expr() {
+            self.fmt_expr(cond)?;
+        }
+        Ok(())
+    }
+
     pub(crate) fn fmt_expr_loop(
         &mut self,
         expr: rhai_rowan::ast::ExprLoop,
@@ -414,6 +437,9 @@ impl<S: Write> Formatter<S> {
         if let Some(base) = expr.expr() {
             self.fmt_expr(base)?;
         }
+        if expr.is_caller_scope() {
+            self.word("!")?;
+        }
         self.word("(")?;
         self.cbox(1);
         self.zerobreak();
@@ -453,6 +479,7 @@ impl<S: Write> Formatter<S> {
         let comments = self.standalone_leading_comments_in(&obj_syntax)?;
 
         if !comments.comment_added && count == 0 {
+            self.end();
             return self.word("}");
         } else if count == 0 {
             if comments.hardbreak_added {
@@ -512,7 +539,7 @@ impl<S: Write> Formatter<S> {
         if let Some(base) = expr.base() {
             self.fmt_expr(base)?;
         }
-        self.word("[")?;
+        self.word(index_start(&expr))?;
         if let Some(idx) = expr.index() {
             self.fmt_expr(idx)?;
         }
@@ -645,6 +672,9 @@ impl<S: Write> Formatter<S> {
                 if let Some(base) = expr.expr() {
                     self.fmt_access_chain(base, false)?;
                 }
+                if expr.is_caller_scope() {
+                    self.word("!")?;
+                }
                 self.word("(")?;
                 self.cbox(1);
                 self.zerobreak();
@@ -664,7 +694,7 @@ impl<S: Write> Formatter<S> {
                 if let Some(base) = expr.base() {
                     self.fmt_access_chain(base, false)?;
                 }
-                self.word("[")?;
+                self.word(index_start(expr))?;
                 if let Some(idx) = expr.index() {
                     self.fmt_expr(idx)?;
                 }
@@ -685,7 +715,15 @@ impl<S: Write> Formatter<S> {
     ) -> Result<(), io::Error> {
         if let Some(op) = expr.op_token() {
             self.word(op.static_text())?;
-            if op.kind() == IDENT {
+
+            // Custom operators, and `--` is not the same as `- -`.
+            let nested_op = expr.expr().and_then(|e| match e {
+                Expr::Unary(e) => e.op_token(),
+                _ => None,
+            });
+            if op.kind() == IDENT
+                || (op.kind() != T!["!"] && nested_op.map_or(false, |o| o.kind() == op.kind()))
+            {
                 self.nbsp()?;
             }
         }
@@ -915,7 +953,13 @@ impl<S: Write> Formatter<S> {
 
         let leading_comments = self.standalone_leading_comments_in(&expr.syntax())?;
 
-        match expr.statements().count() {
+        // Statements can be empty.
+        let statements = expr
+            .statements()
+            .filter(|s| s.item().is_some())
+            .collect::<Vec<_>>();
+
+        match statements.len() {
             0 => {
                 if leading_comments.hardbreak_end {
                     self.offset(-1);
@@ -925,7 +969,7 @@ impl<S: Write> Formatter<S> {
                 }
             }
             1 => {
-                let stmt = expr.statements().next().unwrap();
+                let stmt = &statements[0];
                 if let Some(item) = stmt.item() {
                     if !leading_comments.comment_added {
                         self.space();
@@ -973,9 +1017,9 @@ impl<S: Write> Formatter<S> {
                     self.space();
                 }
 
-                let count = expr.statements().count();
+                let count = statements.len();
 
-                for (idx, stmt) in expr.statements().enumerate() {
+                for (idx, stmt) in statements.into_iter().enumerate() {
                     let item = match stmt.item() {
                         Some(item) => item,
                         _ => continue,
@@ -1050,6 +1094,14 @@ impl<S: Write> Formatter<S> {
     }
 }
 
+fn index_start(expr: &rhai_rowan::ast::ExprIndex) -> &'static str {
+    if expr.punct_null_bracket_start_token().is_some() {
+        "?["
+    } else {
+        "["
+    }
+}
+
 fn needs_indent_after_assign(expr: &Expr) -> bool {
     match expr {
         Expr::Block(_)
@@ -1060,6 +1112,7 @@ fn needs_indent_after_assign(expr: &Expr) -> bool {
         | Expr::Loop(_)
         | Expr::For(_)
         | Expr::While(_)
+        | Expr::Do(_)
         | Expr::Switch(_)
         | Expr::Fn(_)
         | Expr::Try(_)
@@ -1082,7 +1135,7 @@ fn is_access_chain(expr: &Expr) -> bool {
     let mut binary_expr = extract_binary_expr(expr);
     while let Some(bin) = binary_expr {
         if let Some(op) = bin.op_token() {
-            if op.kind() != T!["."] {
+            if !matches!(op.kind(), T!["."] | T!["?."]) {
                 return false;
             }
             count += 1;

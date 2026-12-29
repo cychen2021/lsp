@@ -9,7 +9,7 @@ use crate::{
 use rhai_rowan::{
     ast::{AstNode, Lit, Rhai, RhaiDef},
     syntax::SyntaxKind,
-    util::unescape,
+    util::{str_literal_value, unescape},
     TextRange, TextSize,
 };
 
@@ -275,45 +275,36 @@ impl AddContext {
     }
 }
 
-#[allow(clippy::needless_pass_by_value)]
+#[allow(clippy::needless_pass_by_value, clippy::cast_possible_wrap)]
 fn value_of_lit(lit: Lit) -> Value {
     if let Some(lit) = lit.lit_token() {
         match lit.kind() {
-            SyntaxKind::LIT_INT => lit
-                .text()
-                .parse::<i64>()
-                .map(Value::Int)
-                .unwrap_or(Value::Unknown),
+            SyntaxKind::LIT_INT => {
+                let text = lit.text().replace('_', "").to_ascii_lowercase();
+                let value = match text.get(..2) {
+                    // These can also be used to write negative numbers.
+                    Some("0x") => u64::from_str_radix(&text[2..], 16).map(|v| v as i64),
+                    Some("0o") => u64::from_str_radix(&text[2..], 8).map(|v| v as i64),
+                    Some("0b") => u64::from_str_radix(&text[2..], 2).map(|v| v as i64),
+                    _ => text.parse::<i64>(),
+                };
+
+                match value {
+                    Ok(v) => Value::Int(v),
+                    // Integers that are too large are floats.
+                    Err(_) => text.parse::<f64>().map_or(Value::Unknown, Value::Float),
+                }
+            }
             SyntaxKind::LIT_FLOAT => lit
                 .text()
+                .replace('_', "")
                 .parse::<f64>()
-                .map(Value::Float)
-                .unwrap_or(Value::Unknown),
+                .map_or(Value::Unknown, Value::Float),
             SyntaxKind::LIT_BOOL => lit
                 .text()
                 .parse::<bool>()
-                .map(Value::Bool)
-                .unwrap_or(Value::Unknown),
-            SyntaxKind::LIT_STR => {
-                let mut text = lit.text();
-
-                if text.starts_with('"') {
-                    text = text
-                        .strip_prefix('"')
-                        .unwrap_or(text)
-                        .strip_suffix('"')
-                        .unwrap_or(text);
-
-                    Value::String(unescape(text, '"').0)
-                } else {
-                    text = text
-                        .strip_prefix('`')
-                        .unwrap_or(text)
-                        .strip_suffix('`')
-                        .unwrap_or(text);
-                    Value::String(unescape(text, '`').0)
-                }
-            }
+                .map_or(Value::Unknown, Value::Bool),
+            SyntaxKind::LIT_STR => Value::String(str_literal_value(lit.text())),
             SyntaxKind::LIT_CHAR => {
                 let mut text = lit.text();
                 text = text

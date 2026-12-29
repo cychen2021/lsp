@@ -99,6 +99,42 @@ pub fn is_valid_ident(text: &str) -> bool {
     ident_parser.finish().errors.is_empty()
 }
 
+/// Get the value of a string literal token, including the ones without interpolation in backticks.
+///
+/// The text is returned as-is if it isn't a string literal, malformed escape sequences are ignored.
+#[must_use]
+pub fn str_literal_value(text: &str) -> String {
+    let strip = |start: &str, end: &str| {
+        let text = text.strip_prefix(start)?;
+        Some(text.strip_suffix(end).unwrap_or(text))
+    };
+
+    if text.starts_with('#') {
+        let hash_count = text.bytes().take_while(|b| *b == b'#').count();
+        let hashes = "#".repeat(hash_count);
+
+        if let Some(s) = strip(&format!("{hashes}\""), &format!("\"{hashes}")) {
+            return s.into();
+        }
+    }
+
+    if let Some(s) = strip("\"", "\"") {
+        return unescape(s, '"').0;
+    }
+
+    if let Some(s) = strip("`", "`") {
+        // The first new line is not part of the string.
+        let s = s
+            .strip_prefix("\r\n")
+            .or_else(|| s.strip_prefix('\n'))
+            .unwrap_or(s);
+        return s.replace("``", "`");
+    }
+
+    text.into()
+}
+
+/// Resolve all escape sequences in a string.
 #[must_use]
 pub fn unescape(s: &str, termination_char: char) -> (String, Vec<EscapeError>) {
     let mut chars = s.chars().peekable();
@@ -215,10 +251,21 @@ pub fn unescape(s: &str, termination_char: char) -> (String, Vec<EscapeError>) {
             // Unknown escape sequence
             _ if !escape.is_empty() => {
                 escape.push(ch);
+                let start = position
+                    .checked_sub(TextSize::from(1))
+                    .unwrap_or_default();
                 errors.push(EscapeError::MalformedEscapeSequence(
                     escape.clone(),
-                    TextRange::new(position, position + TextSize::from(escape.len() as u32)),
+                    TextRange::new(start, start + TextSize::from(escape.len() as u32)),
                 ));
+                escape.clear();
+            }
+
+            // Two termination characters are the same as an escaped one.
+            _ if termination_char == ch && chars.peek() == Some(&ch) => {
+                chars.next();
+                position += TextSize::from(ch.len_utf8() as u32);
+                result.push(ch);
             }
 
             // All other characters

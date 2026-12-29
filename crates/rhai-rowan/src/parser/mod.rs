@@ -12,6 +12,7 @@ pub use self::context::{Context, Operator};
 
 mod context;
 pub mod parsers;
+pub mod validation;
 
 /// A flexible parser.
 ///
@@ -153,24 +154,32 @@ pub enum ParseErrorKind {
     #[error("unexpected EOF")]
     UnexpectedEof,
 
-    #[error(r#"invalid input"#)]
+    #[error("invalid input")]
     InvalidInput,
 
-    #[error(r#"unexpected token"#)]
+    #[error("unexpected token")]
     UnexpectedToken,
 
-    #[error(r#"invalid or unclosed string"#)]
+    #[error("invalid or unclosed string")]
     InvalidOrUnclosedString,
 
-    #[error(r#"expected token "{0:?}""#)]
+    #[error("expected an expression")]
+    ExpectedExpression,
+
+    #[error("expected {}", .0.describe())]
     ExpectedToken(SyntaxKind),
 
     #[error(
-        r#"expected one of "{}""#,
+        "expected one of {}",
         .0
             .iter()
-            .map(|s|format!("{:?}", s))
-            .collect::<Vec<String>>().join(",")
+            .map(SyntaxKind::describe)
+            .collect::<Vec<String>>().join(", ")
     )]
     ExpectedOneOfTokens(Vec<SyntaxKind>),
+
+    /// The syntax is well-formed, but Rhai rejects it anyway,
+    /// see the [`validation`] module.
+    #[error("{0}")]
+    Invalid(String),
 }

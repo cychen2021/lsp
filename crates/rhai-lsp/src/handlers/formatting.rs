@@ -20,6 +20,12 @@ pub(crate) async fn format<E: Environment>(
         }
     };
 
+    // Separators are inserted between statements, that would only make
+    // the code worse if we don't know where the statements are.
+    if !doc.parse.errors.is_empty() {
+        return Ok(None);
+    }
+
     let format_opts = rhai_fmt::Options {
         indent_string: if p.options.insert_spaces {
             " ".repeat(p.options.tab_size as usize)

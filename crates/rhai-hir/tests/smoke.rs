@@ -28,6 +28,7 @@ use test_case::test_case;
 #[test_case("strings_map", include_str!("../../../testdata/valid/strings_map.rhai"))]
 #[test_case("switch", include_str!("../../../testdata/valid/switch.rhai"))]
 #[test_case("while", include_str!("../../../testdata/valid/while.rhai"))]
+#[test_case("syntax_1_28", include_str!("../../../testdata/valid/syntax_1_28.rhai"))]
 #[test_case("char", include_str!("../../../testdata/valid/char.rhai"))]
 #[test_case("throw_try_catch", include_str!("../../../testdata/valid/throw_try_catch.rhai"))]
 fn construct_hir(_name: &str, src: &str) {

@@ -1,6 +1,6 @@
 //! This module contains all generated AST types and helpers from ungrammar code.
 
-#[allow(clippy::pedantic, clippy::iter_skip_next)]
+#[allow(clippy::all, clippy::pedantic)]
 mod generated;
 pub use generated::*;
 

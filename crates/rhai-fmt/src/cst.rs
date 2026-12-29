@@ -10,8 +10,12 @@ use crate::{algorithm::Formatter, util::ScopedStatic};
 impl<S: Write> Formatter<S> {
     #[allow(clippy::missing_panics_doc)]
     pub fn format(mut self, element: impl Into<SyntaxElement>) -> io::Result<()> {
-        self.fmt_element(element.into())?;
-        self.eof()
+        let element = element.into();
+        // Words are buffered, so the syntax tree must be alive until everything is written.
+        self.fmt_element(element.clone())?;
+        self.eof()?;
+        drop(element);
+        Ok(())
     }
 
     fn fmt_element(&mut self, element: SyntaxElement) -> io::Result<()> {
@@ -54,6 +58,7 @@ impl<S: Write> Formatter<S> {
             EXPR_LOOP => self.fmt_expr_loop(AstNode::cast(node).unwrap())?,
             EXPR_FOR => self.fmt_expr_for(AstNode::cast(node).unwrap())?,
             EXPR_WHILE => self.fmt_expr_while(AstNode::cast(node).unwrap())?,
+            EXPR_DO => self.fmt_expr_do(AstNode::cast(node).unwrap())?,
             EXPR_BREAK => self.fmt_expr_break(AstNode::cast(node).unwrap())?,
             EXPR_CONTINUE => self.fmt_expr_continue(AstNode::cast(node).unwrap())?,
             EXPR_SWITCH => self.fmt_expr_switch(AstNode::cast(node).unwrap())?,
