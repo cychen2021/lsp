@@ -1094,9 +1094,7 @@ impl Hir {
                                 source: SourceInfo {
                                     source: Some(source),
                                     text_range: expr.syntax().text_range().into(),
-                                    selection_text_range: expr
-                                        .ident_token()
-                                        .map(|t| t.text_range()),
+                                    selection_text_range: Some(alias.text_range()),
                                 },
                                 kind: SymbolKind::Virtual(VirtualSymbol::Alias(
                                     VirtualAliasSymbol {

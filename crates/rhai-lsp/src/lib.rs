@@ -38,6 +38,7 @@ pub fn create_server<E: Environment>() -> Server<World<E>> {
         .on_request::<request::DocumentSymbolRequest, _>(handlers::document_symbols)
         .on_request::<request::HoverRequest, _>(handlers::hover)
         .on_request::<request::SemanticTokensFullRequest, _>(handlers::semantic_tokens)
+        .on_request::<request::SemanticTokensRangeRequest, _>(handlers::semantic_tokens_range)
         .on_request::<request::Completion, _>(handlers::completion)
         .on_request::<request::SignatureHelpRequest, _>(handlers::signature_help)
         .on_request::<request::PrepareRenameRequest, _>(handlers::prepare_rename)
