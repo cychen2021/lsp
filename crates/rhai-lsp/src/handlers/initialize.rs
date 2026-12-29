@@ -74,7 +74,7 @@ pub async fn initialize<E: Environment>(
                         token_modifiers: semantic_tokens::TokenModifier::MODIFIERS.into(),
                     },
                     full: Some(SemanticTokensFullOptions::Bool(true)),
-                    range: Some(false),
+                    range: Some(true),
                 }),
             ),
             signature_help_provider: Some(SignatureHelpOptions {
