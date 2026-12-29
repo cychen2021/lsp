@@ -675,6 +675,7 @@ pub struct BlockSymbol {
     pub scope: Scope,
 }
 
+#[allow(clippy::struct_excessive_bools)]
 #[derive(Debug, Default, Clone)]
 pub struct FnSymbol {
     pub name: String,
@@ -685,6 +686,20 @@ pub struct FnSymbol {
     pub setter: bool,
     pub is_def: bool,
     pub ret_ty: Type,
+    /// The type of `this`, e.g. `int` in `fn int.foo()`.
+    pub this_ty: Option<Type>,
+    /// Whether `this` is used in the function.
+    pub uses_this: bool,
+}
+
+impl FnSymbol {
+    /// Whether the function can be called with its name.
+    ///
+    /// It is not the case for property accessors, indexers or anonymous functions.
+    #[must_use]
+    pub fn is_callable(&self) -> bool {
+        !self.getter && !self.setter && !self.name.contains('$')
+    }
 }
 
 #[derive(Debug, Default, Clone)]
@@ -741,6 +756,10 @@ pub struct ReferenceSymbol {
     pub part_of_path: bool,
     pub field_access: bool,
     pub name: String,
+    /// All the functions that might be called, starting with the best match.
+    ///
+    /// The target is only set for methods and properties if we are certain about the type.
+    pub candidates: Vec<Symbol>,
 }
 
 #[derive(Debug, Default, Clone)]
@@ -774,7 +793,7 @@ pub struct BinarySymbol {
 impl BinarySymbol {
     #[must_use]
     pub fn is_field_access(&self) -> bool {
-        self.lookup_text == "."
+        matches!(self.lookup_text.as_str(), "." | "?.")
     }
 }
 

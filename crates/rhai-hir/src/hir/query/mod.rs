@@ -11,7 +11,7 @@ pub mod types;
 fn range_scope(r1: TextRange, r2: TextRange) -> Ordering {
     if r1.start() < r2.start() || r1.end() > r2.end() {
         Ordering::Greater
-    } else if r1.start() > r2.start() || r2.end() < r2.end() {
+    } else if r1.start() > r2.start() || r1.end() < r2.end() {
         Ordering::Less
     } else {
         Ordering::Equal

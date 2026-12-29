@@ -25,6 +25,7 @@ pub(crate) async fn document_open<E: Environment>(
         &p.text_document.text,
     )
     .await;
+    set_open(&context, &p.text_document.uri, true).await;
     publish_diagnostics(context.clone(), p.text_document.uri).await;
 
     context
@@ -68,10 +69,18 @@ pub(crate) async fn document_save<E: Environment>(
 
 #[tracing::instrument(skip_all)]
 pub(crate) async fn document_close<E: Environment>(
-    _context: Context<World<E>>,
-    _params: Params<DidCloseTextDocumentParams>,
+    context: Context<World<E>>,
+    params: Params<DidCloseTextDocumentParams>,
 ) {
-    // no-op, we track it until it is deleted.
+    // We track it until it is deleted.
+    if let Some(p) = params.optional() {
+        set_open(&context, &p.text_document.uri, false).await;
+    }
+}
+
+async fn set_open<E: Environment>(context: &Context<World<E>>, uri: &Url, is_open: bool) {
+    let mut workspaces = context.workspaces.write().await;
+    workspaces.by_document_mut(uri).set_open(uri, is_open);
 }
 
 #[tracing::instrument(skip_all)]

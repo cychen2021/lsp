@@ -24,6 +24,7 @@ impl Type {
         let other = &hir[other];
 
         match (&this.kind, &other.kind) {
+            (TypeKind::Unknown, TypeKind::Unknown) => true,
             (TypeKind::Unknown, _) | (_, TypeKind::Unknown) => !exact,
             (TypeKind::Unresolved(ty1), TypeKind::Unresolved(ty2)) => ty1 == ty2,
             (TypeKind::Alias(_, ty1), TypeKind::Alias(_, ty2)) => ty1.is(hir, *ty2, true),
@@ -38,11 +39,12 @@ impl Type {
                     && f1.ret.is(hir, f2.ret, true)
             }
             (TypeKind::Object(obj1), TypeKind::Object(obj2)) => {
-                obj1.fields.iter().all(|(name, ty)| {
-                    obj2.fields
-                        .get(name)
-                        .map_or(false, |ty2| ty.is(hir, *ty2, true))
-                })
+                obj1.fields.len() == obj2.fields.len()
+                    && obj1.fields.iter().all(|(name, ty)| {
+                        obj2.fields
+                            .get(name)
+                            .map_or(false, |ty2| ty.is(hir, *ty2, true))
+                    })
             }
             (TypeKind::Tuple(t1), TypeKind::Tuple(t2)) => {
                 t1.len() == t2.len()
@@ -53,6 +55,19 @@ impl Type {
             }
             // No deep comparisons for unions.
             (TypeKind::Union(u1), TypeKind::Union(u2)) => u1 == u2,
+            (TypeKind::Primitive(ty1), TypeKind::Primitive(ty2)) => ty1 == ty2,
+            (
+                TypeKind::Module
+                | TypeKind::Int
+                | TypeKind::Float
+                | TypeKind::Bool
+                | TypeKind::Char
+                | TypeKind::String
+                | TypeKind::Timestamp
+                | TypeKind::Void
+                | TypeKind::Never,
+                other,
+            ) => core::mem::discriminant(&this.kind) == core::mem::discriminant(other),
             _ => false,
         }
     }
@@ -82,7 +97,7 @@ impl core::fmt::Display for TypeFormatter<'_> {
             TypeKind::Float => f.write_str("float")?,
             TypeKind::Bool => f.write_str("bool")?,
             TypeKind::Char => f.write_str("char")?,
-            TypeKind::String => f.write_str("String")?,
+            TypeKind::String => f.write_str("string")?,
             TypeKind::Timestamp => f.write_str("timestamp")?,
             TypeKind::Tuple(tys) => {
                 f.write_str("(")?;
@@ -98,11 +113,15 @@ impl core::fmt::Display for TypeFormatter<'_> {
                 }
                 f.write_str(")")?;
             }
+            TypeKind::Array(arr) if self.hir[arr.items].kind.is_unknown() => {
+                f.write_str("array")?;
+            }
             TypeKind::Array(arr) => {
                 f.write_str("[")?;
                 write!(f, "{}", arr.items.fmt(self.hir))?;
                 f.write_str("]")?;
             }
+            TypeKind::Object(obj) if obj.fields.is_empty() => f.write_str("map")?,
             TypeKind::Object(obj) => {
                 f.write_str("#{")?;
 

@@ -1,9 +1,11 @@
-use crate::world::{Workspace, World};
+use crate::{
+    utils::targets_of,
+    world::{Workspace, World},
+};
 use lsp_async_stub::{rpc, util::LspExt, Context, Params};
 use lsp_types::{Location, ReferenceParams};
-use rhai_common::environment::Environment;
+use rhai_common::{environment::Environment, util::Normalize};
 use rhai_hir::Symbol;
-use rhai_rowan::{syntax::SyntaxKind, TextRange, TextSize};
 
 #[tracing::instrument(skip_all)]
 pub(crate) async fn references<E: Environment>(
@@ -24,31 +26,27 @@ pub(crate) async fn references<E: Environment>(
         .mapper
         .offset(lsp_async_stub::util::Position::from_lsp(pos))
     {
-        Some(p) => p + TextSize::from(1),
+        Some(p) => p,
         None => return Ok(None),
     };
 
-    let elem = doc
-        .parse
-        .clone_syntax()
-        .covering_element(TextRange::new(offset, offset));
+    let source = match ws.hir.source_of(&uri.normalize()) {
+        Some(s) => s,
+        None => return Ok(None),
+    };
 
-    if elem.kind() != SyntaxKind::IDENT {
-        return Ok(None);
+    let symbol = match ws.hir.symbol_selection_at(source, offset, true) {
+        Some(s) => s,
+        None => return Ok(None),
+    };
+
+    let mut locations = Vec::new();
+
+    for target in targets_of(&ws.hir, symbol) {
+        collect_references(ws, target, p.context.include_declaration, &mut locations);
     }
 
-    let target_symbol = ws
-        .hir
-        .symbols()
-        .find(|(_, symbol)| symbol.has_selection_range(elem.text_range()));
-
-    if let Some((sym, _)) = target_symbol {
-        let mut locations = Vec::new();
-        collect_references(ws, sym, p.context.include_declaration, &mut locations);
-        return Ok(Some(locations));
-    }
-
-    Ok(None)
+    Ok(Some(locations))
 }
 
 pub(crate) fn collect_references<E: Environment>(
@@ -78,15 +76,15 @@ pub(crate) fn collect_references<E: Environment>(
 
                 let reference_source_data = &w.hir[reference_source];
 
-                let target_document = match w.documents.get(&reference_source_data.url) {
-                    Some(d) => d,
-                    None => return None,
+                let target_document = match w.document(&reference_source_data.url) {
+                    Ok(d) => d,
+                    Err(_) => return None,
                 };
 
                 reference_data
                     .selection_or_text_range()
                     .and_then(|range| target_document.mapper.range(range).map(LspExt::into_lsp))
-                    .map(|range| (reference_source_data.url.clone(), range))
+                    .map(|range| (target_document.uri.clone(), range))
             })
             .map(|(url, range)| Location { uri: url, range }),
     );
@@ -101,9 +99,9 @@ pub(crate) fn collect_references<E: Environment>(
 
         let target_source_data = &w.hir[target_source];
 
-        let target_document = match w.documents.get(&target_source_data.url) {
-            Some(d) => d,
-            None => return,
+        let target_document = match w.document(&target_source_data.url) {
+            Ok(d) => d,
+            Err(_) => return,
         };
 
         if let Some(range) = target_data
@@ -111,7 +109,7 @@ pub(crate) fn collect_references<E: Environment>(
             .and_then(|range| target_document.mapper.range(range).map(LspExt::into_lsp))
         {
             locations.push(Location {
-                uri: target_source_data.url.clone(),
+                uri: target_document.uri.clone(),
                 range,
             });
         }

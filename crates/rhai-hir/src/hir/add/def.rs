@@ -118,8 +118,8 @@ impl Hir {
                                 export: true,
                                 source: SourceInfo {
                                     source: Some(source),
-                                    text_range: alias.text_range().into(),
-                                    selection_text_range: None,
+                                    text_range: ctx.text_range(alias.text_range()),
+                                    selection_text_range: ctx.text_range(alias.text_range()),
                                 },
                                 kind: SymbolKind::Decl(Box::new(DeclSymbol {
                                     name: alias.text().into(),
@@ -437,7 +437,7 @@ impl Hir {
                         ty: self.builtin_types.unknown,
                     });
 
-                    scope.add_symbol(self, symbol, false);
+                    scope.add_symbol(self, symbol, true);
                 }
             }
         }
@@ -457,12 +457,7 @@ impl Hir {
                     selection_text_range,
                 },
                 protected: false,
-                kind: TypeKind::Unresolved(
-                    ident
-                        .ident_token()
-                        .map(|t| t.text().trim().to_string())
-                        .unwrap_or_default(),
-                ),
+                kind: TypeKind::Unresolved(type_name(&ident.syntax().text().to_string())),
             }),
             ast::Type::Lit(lit) => match &lit.lit() {
                 Some(l) => match l.lit_token() {
@@ -568,4 +563,31 @@ impl Hir {
             ast::Type::Unknown(_) => self.builtin_types.unknown,
         }
     }
+}
+
+/// The name of a type that comes from Rust.
+fn type_name(text: &str) -> String {
+    // Rhai sometimes adds a space, e.g. `Range<int >`.
+    let name = text.trim().replace(" >", ">");
+
+    // Errors are thrown, only the value matters for scripts.
+    let args = match name
+        .strip_prefix("Result<")
+        .and_then(|n| n.strip_suffix('>'))
+    {
+        Some(args) => args,
+        None => return name,
+    };
+
+    let mut depth = 0_i32;
+    let end = args.find(|c| {
+        match c {
+            '<' | '(' | '[' => depth += 1,
+            '>' | ')' | ']' => depth -= 1,
+            _ => {}
+        }
+        c == ',' && depth == 0
+    });
+
+    args[..end.unwrap_or(args.len())].trim().to_string()
 }

@@ -2,7 +2,6 @@ use crate::{
     scope::Scope,
     source::Source,
     symbol::{ReferenceTarget, SwitchArm, Symbol, SymbolData, SymbolKind, VirtualSymbol},
-    ty::Type,
     Hir, Module,
 };
 
@@ -29,8 +28,10 @@ impl Hir {
         }
 
         for ty in types_to_remove {
-            self.remove_type(ty);
+            self.types.remove(ty);
         }
+
+        self.clear_inferred_types();
 
         for m in self.modules.values_mut() {
             m.sources.remove(&source);
@@ -79,18 +80,14 @@ impl Hir {
         }
     }
 
-    pub(crate) fn remove_type(&mut self, ty: Type) {
-        if let Some(ty) = self.types.get(ty) {
-            if ty.protected {
-                return;
-            }
+    /// The types of all symbols will be unknown until they are resolved again.
+    pub(crate) fn clear_inferred_types(&mut self) {
+        for ty in std::mem::take(&mut self.inferred_types) {
+            self.types.remove(ty);
         }
-        self.types.remove(ty);
 
         for symbol in self.symbols.values_mut() {
-            if symbol.ty == ty {
-                symbol.ty = self.builtin_types.unknown;
-            }
+            symbol.ty = self.builtin_types.unknown;
         }
     }
 
@@ -116,7 +113,7 @@ impl Hir {
                 self.scope_mut(s.parent_scope).symbols.shift_remove(&symbol);
                 self.scope_mut(s.parent_scope)
                     .hoisted_symbols
-                    .remove(&symbol);
+                    .shift_remove(&symbol);
             }
             self.remove_symbol_data(s);
         }

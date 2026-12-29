@@ -22,6 +22,12 @@ pub(crate) async fn watched_file_change<E: Environment>(
 
         let mut workspaces = context.workspaces.write().await;
 
+        let ws = workspaces.by_document_mut(&uri);
+
+        if ws.document(&uri).map_or(false, |doc| doc.is_open) {
+            continue;
+        }
+
         match change.typ {
             FileChangeType::CREATED | FileChangeType::CHANGED => {
                 let path = match context.env.url_to_file_path(&uri) {
@@ -52,8 +58,9 @@ pub(crate) async fn watched_file_change<E: Environment>(
                 update_document(context.clone(), uri, &source).await;
             }
             FileChangeType::DELETED => {
-                let ws = workspaces.by_document_mut(&uri);
                 ws.remove_document(&uri);
+                ws.hir.resolve_all();
+                drop(workspaces);
                 clear_diagnostics(context.clone(), uri).await;
             }
             _ => {

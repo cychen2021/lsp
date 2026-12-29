@@ -5,7 +5,10 @@ use futures::{
     future::{AbortHandle, Abortable},
     Future,
 };
-use rhai_hir::{symbol::SymbolKind, Hir, Symbol};
+use rhai_hir::{
+    symbol::{ReferenceTarget, SymbolKind},
+    Hir, Symbol,
+};
 
 use rhai_common::environment::Environment;
 
@@ -28,9 +31,98 @@ pub fn signature_of(hir: &Hir, symbol: Symbol) -> String {
                 sym_data.ty.fmt(hir)
             )
         }
+        SymbolKind::Fn(_) => fn_signature(hir, symbol, false).label,
         _ => {
             format!("{}", sym_data.ty.fmt(hir))
         }
+    }
+}
+
+pub struct FnSignature {
+    pub label: String,
+    /// Offsets in UTF-16 code units.
+    pub params: Vec<[u32; 2]>,
+}
+
+/// Format a function like its definition.
+///
+/// If it is called as a method, the first parameter is omitted in case it is the receiver.
+pub fn fn_signature(hir: &Hir, symbol: Symbol, is_method: bool) -> FnSignature {
+    let mut signature = FnSignature {
+        label: String::from("fn "),
+        params: Vec::new(),
+    };
+    let label = &mut signature.label;
+
+    let f = match hir[symbol].kind.as_fn() {
+        Some(f) => f,
+        None => return signature,
+    };
+
+    if f.getter {
+        label.push_str("get ");
+    } else if f.setter {
+        label.push_str("set ");
+    }
+
+    let mut params = hir.params(symbol).peekable();
+
+    if let Some(ty) = f.this_ty {
+        label.push_str(&format!("{}.", ty.fmt(hir)));
+    } else if is_method && !hir.has_this(symbol) {
+        if let Some((_, ty)) = params.next() {
+            if !hir[ty].kind.is_unknown() {
+                label.push_str(&format!("{}.", ty.fmt(hir)));
+            }
+        }
+    }
+
+    label.push_str(&f.name);
+    label.push('(');
+
+    while let Some((param, ty)) = params.next() {
+        let start = utf16_len(label);
+        label.push_str(&format!(
+            "{}: {}",
+            hir[param].name(hir).unwrap_or("_"),
+            ty.fmt(hir)
+        ));
+        signature.params.push([start, utf16_len(label)]);
+
+        if params.peek().is_some() {
+            label.push_str(", ");
+        }
+    }
+
+    let ret = if f.is_def {
+        f.ret_ty
+    } else {
+        hir[hir[symbol].ty]
+            .kind
+            .as_fn()
+            .map_or(hir.builtin_types().unknown, |f| f.ret)
+    };
+
+    label.push_str(&format!(") -> {}", ret.fmt(hir)));
+    signature
+}
+
+#[allow(clippy::cast_possible_truncation)]
+fn utf16_len(s: &str) -> u32 {
+    s.encode_utf16().count() as u32
+}
+
+/// The declarations that the symbol refers to, or the symbol itself if it is one.
+///
+/// There can be more than one if the type of the receiver of a method is unknown.
+pub fn targets_of(hir: &Hir, symbol: Symbol) -> Vec<Symbol> {
+    match &hir[symbol].kind {
+        SymbolKind::Ref(r) => match r.target {
+            Some(ReferenceTarget::Symbol(target)) => vec![target],
+            _ => r.candidates.clone(),
+        },
+        SymbolKind::Fn(_) | SymbolKind::Decl(_) => vec![symbol],
+        _ => Vec::new(),
     }
 }
 
@@ -39,27 +131,22 @@ pub fn documentation_for(hir: &Hir, symbol: Symbol, signature: bool) -> String {
         return hir[m].docs.clone();
     }
 
-    let sig = if signature {
+    let mut documentation = if signature {
         signature_of(hir, symbol).wrap_rhai_markdown()
     } else {
         String::new()
     };
 
-    let sym_data = &hir[symbol];
-
-    if let Some(docs) = sym_data.docs() {
-        return format!(
-            "{sig}{docs}",
-            sig = sig,
-            docs = if docs.is_empty() {
-                String::new()
-            } else {
-                format!("\n{}", docs)
+    if let Some(docs) = hir[symbol].docs() {
+        if !docs.is_empty() {
+            if signature {
+                documentation.push('\n');
             }
-        );
+            documentation.push_str(docs);
+        }
     }
 
-    String::new()
+    documentation
 }
 
 pub trait RhaiStringExt {

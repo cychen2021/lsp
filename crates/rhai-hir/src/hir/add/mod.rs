@@ -4,7 +4,8 @@ use crate::{
     module::{ModuleKind, STATIC_URL_SCHEME},
     scope::ScopeParent,
     source::SourceKind,
-    TypeKind,
+    ty::{Array, Object},
+    IndexMap, TypeKind,
 };
 use rhai_rowan::{
     ast::{AstNode, Lit, Rhai, RhaiDef},
@@ -76,47 +77,33 @@ impl Hir {
             return;
         }
 
+        let unknown = self.types.insert(TypeData::default());
+        let mut insert = |kind| {
+            self.types.insert(TypeData {
+                kind,
+                ..TypeData::default()
+            })
+        };
+
         self.builtin_types = BuiltinTypes {
-            module: self.types.insert(TypeData {
-                kind: TypeKind::Module,
-                ..TypeData::default()
-            }),
-            int: self.types.insert(TypeData {
-                kind: TypeKind::Int,
-                ..TypeData::default()
-            }),
-            float: self.types.insert(TypeData {
-                kind: TypeKind::Float,
-                ..TypeData::default()
-            }),
-            bool: self.types.insert(TypeData {
-                kind: TypeKind::Bool,
-                ..TypeData::default()
-            }),
-            char: self.types.insert(TypeData {
-                kind: TypeKind::Char,
-                ..TypeData::default()
-            }),
-            string: self.types.insert(TypeData {
-                kind: TypeKind::String,
-                ..TypeData::default()
-            }),
-            timestamp: self.types.insert(TypeData {
-                kind: TypeKind::Timestamp,
-                ..TypeData::default()
-            }),
-            void: self.types.insert(TypeData {
-                kind: TypeKind::Void,
-                ..TypeData::default()
-            }),
-            unknown: self.types.insert(TypeData {
-                kind: TypeKind::Unknown,
-                ..TypeData::default()
-            }),
-            never: self.types.insert(TypeData {
-                kind: TypeKind::Never,
-                ..TypeData::default()
-            }),
+            module: insert(TypeKind::Module),
+            int: insert(TypeKind::Int),
+            float: insert(TypeKind::Float),
+            bool: insert(TypeKind::Bool),
+            char: insert(TypeKind::Char),
+            string: insert(TypeKind::String),
+            timestamp: insert(TypeKind::Timestamp),
+            void: insert(TypeKind::Void),
+            unknown,
+            never: insert(TypeKind::Never),
+            array: insert(TypeKind::Array(Array { items: unknown })),
+            map: insert(TypeKind::Object(Object {
+                fields: IndexMap::default(),
+            })),
+            fn_ptr: insert(TypeKind::Primitive("Fn".into())),
+            blob: insert(TypeKind::Primitive("blob".into())),
+            range: insert(TypeKind::Primitive("range".into())),
+            range_inclusive: insert(TypeKind::Primitive("range=".into())),
         }
     }
 

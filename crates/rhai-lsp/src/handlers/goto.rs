@@ -1,4 +1,4 @@
-use crate::world::World;
+use crate::{utils::targets_of, world::World};
 use rhai_common::{environment::Environment, util::Normalize};
 
 use lsp_async_stub::{rpc, util::LspExt, Context, Params};
@@ -6,7 +6,6 @@ use lsp_types::{
     request::{GotoDeclarationParams, GotoDeclarationResponse},
     GotoDefinitionParams, GotoDefinitionResponse, LocationLink, Position, Url,
 };
-use rhai_hir::symbol::ReferenceTarget;
 
 #[tracing::instrument(skip_all)]
 pub(crate) async fn goto_declaration<E: Environment>(
@@ -61,59 +60,39 @@ async fn goto_target<E: Environment>(
         None => return Ok(None),
     };
 
-    let target_symbol = ws
-        .hir
-        .symbol_selection_at(source, offset, true)
-        .map(|s| (s, &ws.hir[s]));
+    let symbol = match ws.hir.symbol_selection_at(source, offset, true) {
+        Some(s) => s,
+        None => return Ok(None),
+    };
 
-    if let Some((_, data)) = target_symbol {
-        let origin_selection_range = data
-            .selection_or_text_range()
-            .and_then(|range| doc.mapper.range(range).map(LspExt::into_lsp));
-        match &data.kind {
-            rhai_hir::symbol::SymbolKind::Ref(r) => {
-                if let Some(ReferenceTarget::Symbol(target)) = &r.target {
-                    let target_data = &ws.hir[*target];
+    let origin_selection_range = ws.hir[symbol]
+        .selection_or_text_range()
+        .and_then(|range| doc.mapper.range(range).map(LspExt::into_lsp));
 
-                    let target_source = match target_data.source.source {
-                        Some(s) => s,
-                        None => return Ok(None),
-                    };
+    let links = targets_of(&ws.hir, symbol)
+        .into_iter()
+        .filter_map(|target| {
+            let target_data = &ws.hir[target];
+            let target_document = ws.document(&ws.hir[target_data.source.source?].url).ok()?;
 
-                    let target_source_data = &ws.hir[target_source];
+            let target_range = target_document
+                .mapper
+                .range(target_data.text_range()?)?
+                .into_lsp();
 
-                    let target_document = match ws.documents.get(&target_source_data.url) {
-                        Some(d) => d,
-                        None => return Ok(None),
-                    };
+            let target_selection_range = target_data
+                .selection_range()
+                .and_then(|range| target_document.mapper.range(range).map(LspExt::into_lsp))
+                .unwrap_or(target_range);
 
-                    let target_range = match target_data
-                        .text_range()
-                        .and_then(|range| target_document.mapper.range(range).map(LspExt::into_lsp))
-                    {
-                        Some(range) => range,
-                        None => return Ok(None),
-                    };
+            Some(LocationLink {
+                origin_selection_range,
+                target_uri: target_document.uri.clone(),
+                target_range,
+                target_selection_range,
+            })
+        })
+        .collect::<Vec<_>>();
 
-                    let target_selection_range = target_data
-                        .selection_range()
-                        .and_then(|range| target_document.mapper.range(range).map(LspExt::into_lsp))
-                        .unwrap_or(target_range);
-
-                    return Ok(Some(vec![LocationLink {
-                        origin_selection_range,
-                        target_uri: target_data
-                            .source
-                            .source
-                            .map_or(uri, |s| ws.hir[s].url.clone()),
-                        target_range,
-                        target_selection_range,
-                    }]));
-                }
-            }
-            _ => {}
-        }
-    }
-
-    Ok(None)
+    Ok((!links.is_empty()).then_some(links))
 }

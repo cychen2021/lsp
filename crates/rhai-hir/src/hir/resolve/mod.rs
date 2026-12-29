@@ -1,9 +1,10 @@
 use crate::{
-    symbol::{ReferenceTarget, SymbolKind, VirtualSymbol},
-    Hir, Module, Symbol,
+    symbol::{FnSymbol, ReferenceTarget, SymbolKind, VirtualSymbol},
+    HashSet, Hir, Module, Symbol,
 };
 use itertools::Itertools;
 
+pub mod functions;
 mod types;
 
 impl Hir {
@@ -17,7 +18,10 @@ impl Hir {
                     d.target = None;
                     d.references.clear();
                 }
-                SymbolKind::Ref(r) => r.target = None,
+                SymbolKind::Ref(r) => {
+                    r.target = None;
+                    r.candidates.clear();
+                }
                 _ => {}
             }
         }
@@ -40,7 +44,8 @@ impl Hir {
     }
 
     pub fn resolve_types(&mut self) {
-        self.resolve_type_aliases();
+        self.clear_inferred_types();
+        self.resolve_type_names();
         self.resolve_types_for_all_symbols();
     }
 
@@ -56,11 +61,32 @@ impl Hir {
             })
             .collect();
 
+        // Functions and variables are in separate namespaces.
+        let callees: HashSet<Symbol> = self
+            .symbols
+            .values()
+            .filter_map(|data| data.kind.as_call()?.lhs)
+            .collect();
+
         for ref_symbol in ref_symbols_to_resolve {
+            let has_function = callees.contains(&ref_symbol)
+                && self.visible_symbols_from_symbol(ref_symbol).any(|s| {
+                    self[s].name(self) == self[ref_symbol].name(self)
+                        && self[s].kind.as_fn().map_or(false, FnSymbol::is_callable)
+                });
+
             let mut visible_symbols = self.visible_symbols_from_symbol(ref_symbol);
 
             while let Some(visible_symbol) = visible_symbols.next() {
                 if self[visible_symbol].name(self) != self[ref_symbol].name(self) {
+                    continue;
+                }
+
+                if self[visible_symbol]
+                    .kind
+                    .as_fn()
+                    .map_or(has_function, |f| !f.is_callable())
+                {
                     continue;
                 }
 

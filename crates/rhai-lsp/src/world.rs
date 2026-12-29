@@ -119,6 +119,7 @@ pub struct Workspace<E: Environment> {
     pub(crate) config: LspConfig,
     pub(crate) rhai_config: Config,
     pub(crate) root: Url,
+    /// The keys are normalized, use [`Self::document`] to find a document.
     pub(crate) documents: IndexMap<lsp_types::Url, Document>,
     pub(crate) hir: Hir,
     /// A set of custom operators from definitions,
@@ -144,8 +145,7 @@ impl<E: Environment> Workspace<E> {
 impl<E: Environment> Workspace<E> {
     pub(crate) fn document(&self, url: &Url) -> Result<&Document, rpc::Error> {
         self.documents
-            .get(url)
-            .or_else(|| self.documents.get(&url.clone().normalize()))
+            .get(&url.clone().normalize())
             .ok_or_else(rpc::Error::invalid_params)
     }
 
@@ -218,6 +218,11 @@ impl<E: Environment> Workspace<E> {
 
             let document_url = Url::parse(&format!("file://{}", path.to_string_lossy())).unwrap();
 
+            // It might have unsaved changes.
+            if self.document(&document_url).map_or(false, |d| d.is_open) {
+                continue;
+            }
+
             let source = match self.env.read_file(&path).await {
                 Ok(src) => src,
                 Err(error) => {
@@ -269,9 +274,17 @@ impl<E: Environment> Workspace<E> {
         let normalized_url = url.clone().normalize();
 
         self.hir.add_source(&normalized_url, &parse.clone_syntax());
+
+        let is_open = self
+            .documents
+            .get(&normalized_url)
+            .map_or(false, |d| d.is_open);
+
         self.documents.insert(
-            url,
+            normalized_url,
             Document {
+                uri: url,
+                is_open,
                 parse,
                 mapper,
                 is_def,
@@ -288,10 +301,16 @@ impl<E: Environment> Workspace<E> {
             self.hir.remove_source(src);
         }
 
-        if let Some(doc) = self.documents.remove(uri) {
+        if let Some(doc) = self.documents.remove(&uri.clone().normalize()) {
             if doc.is_def {
                 self.check_operators();
             }
+        }
+    }
+
+    pub(crate) fn set_open(&mut self, uri: &Url, is_open: bool) {
+        if let Some(doc) = self.documents.get_mut(&uri.clone().normalize()) {
+            doc.is_open = is_open;
         }
     }
 
@@ -320,20 +339,25 @@ impl<E: Environment> Workspace<E> {
                     self.hir.remove_source(src);
                 }
 
-                docs_to_reparse.push((uri.clone(), doc.parse.green.to_string()));
+                docs_to_reparse.push((doc.uri.clone(), doc.is_open, doc.parse.green.to_string()));
             }
 
             doc.is_def
         });
 
-        for (uri, text) in docs_to_reparse {
-            self.add_document(uri, &text);
+        for (uri, is_open, text) in docs_to_reparse {
+            self.add_document(uri.clone(), &text);
+            self.set_open(&uri, is_open);
         }
     }
 }
 
 #[derive(Debug, Clone)]
 pub struct Document {
+    /// The URI that the client uses.
+    pub(crate) uri: Url,
+    /// The content is managed by the client, files on the disk must be ignored.
+    pub(crate) is_open: bool,
     pub(crate) parse: Parse,
     pub(crate) mapper: Mapper,
     pub(crate) is_def: bool,
