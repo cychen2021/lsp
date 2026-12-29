@@ -20,14 +20,16 @@ describe("semantic tokens", () => {
       client.capabilities.semanticTokensProvider.legend;
     const lines = text.split("\n");
     const tokens = [];
+    let end = 0;
     let line = 0;
     let character = 0;
 
     for (let i = 0; i < data.length; i += 5) {
       const [deltaLine, deltaStart, length, type, modifiers] = data.slice(i);
-      assert.ok(i === 0 || deltaLine > 0 || deltaStart > 0, "overlapping");
+      assert.ok(deltaLine > 0 || character + deltaStart >= end, "overlapping");
       line += deltaLine;
       character = deltaLine > 0 ? deltaStart : character + deltaStart;
+      end = character + length;
 
       tokens.push(
         [
@@ -159,6 +161,12 @@ let injected: int;
 */
 fn f() { injected }`,
       `injected:variable.declaration f:function.declaration injected:variable`
+    ));
+
+  test("types with multiple lines", () =>
+    check(
+      'fn "My\\\nType".act() { }',
+      `act:method.declaration`
     ));
 
   test("text that is not ASCII", () =>

@@ -458,8 +458,9 @@ impl<'b> SemanticTokensBuilder<'b> {
             }
 
             let range = match self.mapper.range(text_range) {
-                Some(r) => r,
-                None => continue,
+                // Most clients do not support tokens with multiple lines.
+                Some(r) if r.start.line == r.end.line => r,
+                _ => continue,
             };
 
             let relative = relative_range(range, lsp_async_stub::util::Range::from_lsp(last_range));
