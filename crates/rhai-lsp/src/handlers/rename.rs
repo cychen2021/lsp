@@ -162,7 +162,7 @@ fn rename_symbols<E: Environment>(
             Err(_) => continue,
         };
 
-        let document_edits = changes.entry(url.clone()).or_default();
+        let document_edits = changes.entry(doc.uri.clone()).or_default();
 
         if let Some(range) = doc.mapper.range(range) {
             document_edits.push(TextEdit {

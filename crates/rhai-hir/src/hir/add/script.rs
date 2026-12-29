@@ -357,7 +357,10 @@ impl Hir {
                     }
                 });
 
-                if let Some(BinaryOpKind::Regular(SyntaxKind::PUNCT_DOT)) = op {
+                if let Some(BinaryOpKind::Regular(
+                    SyntaxKind::PUNCT_DOT | SyntaxKind::OP_NULL_ACCESS,
+                )) = op
+                {
                     if let Some(rhs) = rhs {
                         if let Some(ref_rhs) = self.symbol_mut(rhs).kind.as_reference_mut() {
                             ref_rhs.field_access = true;
@@ -529,7 +532,7 @@ impl Hir {
                             source: SourceInfo {
                                 source: Some(source),
                                 text_range: param.syntax().text_range().into(),
-                                selection_text_range: None,
+                                selection_text_range: param.ident_token().map(|t| t.text_range()),
                             },
                             kind: SymbolKind::Decl(Box::new(DeclSymbol {
                                 name: param
@@ -690,7 +693,7 @@ impl Hir {
                             source: SourceInfo {
                                 source: Some(source),
                                 text_range: ident.text_range().into(),
-                                selection_text_range: None,
+                                selection_text_range: ident.text_range().into(),
                             },
                             parent_scope: Scope::default(),
                             kind: SymbolKind::Decl(Box::new(DeclSymbol {
@@ -701,7 +704,7 @@ impl Hir {
                             })),
                             ty: self.builtin_types.unknown,
                         });
-                        scope.add_symbol(self, ident_symbol, false);
+                        for_scope.add_symbol(self, ident_symbol, false);
                     }
                 }
 
@@ -879,7 +882,7 @@ impl Hir {
                     ty: self.builtin_types.unknown,
                 });
 
-                scope.add_symbol(self, symbol, true);
+                scope.add_symbol(self, symbol, false);
                 Some(symbol)
             }
             Expr::Return(expr) => {
@@ -962,6 +965,18 @@ impl Hir {
                 if let Some(body) = expr.body() {
                     self.add_statements(source, fn_scope, false, body.statements());
                 }
+                let this_ty = expr.ty().map(|ty| {
+                    self.types.insert(TypeData {
+                        source: SourceInfo {
+                            source: Some(source),
+                            text_range: ty.syntax().text_range().into(),
+                            selection_text_range: None,
+                        },
+                        kind: TypeKind::Unresolved(ty.name().unwrap_or_default()),
+                        protected: false,
+                    })
+                });
+
                 let symbol = self.add_symbol(SymbolData {
                     export: expr.kw_private_token().is_none() && can_export,
                     parent_scope: Scope::default(),
@@ -977,6 +992,8 @@ impl Hir {
                             .unwrap_or_default(),
                         docs,
                         scope: fn_scope,
+                        ret_ty: self.builtin_types.unknown,
+                        this_ty,
                         ..FnSymbol::default()
                     }),
                     ty: self.builtin_types.unknown,
@@ -1013,7 +1030,7 @@ impl Hir {
                                 source: SourceInfo {
                                     source: Some(source),
                                     text_range: alias.text_range().into(),
-                                    selection_text_range: None,
+                                    selection_text_range: alias.text_range().into(),
                                 },
                                 kind: SymbolKind::Decl(Box::new(DeclSymbol {
                                     name: alias.text().into(),
@@ -1146,7 +1163,7 @@ impl Hir {
                             source: SourceInfo {
                                 source: Some(source),
                                 text_range: param.syntax().text_range().into(),
-                                selection_text_range: None,
+                                selection_text_range: param.ident_token().map(|t| t.text_range()),
                             },
                             parent_scope: Scope::default(),
                             kind: SymbolKind::Decl(Box::new(DeclSymbol {
@@ -1160,7 +1177,7 @@ impl Hir {
                             ty: self.builtin_types.unknown,
                         });
 
-                        scope.add_symbol(self, symbol, false);
+                        catch_scope.add_symbol(self, symbol, false);
                     }
                 }
 

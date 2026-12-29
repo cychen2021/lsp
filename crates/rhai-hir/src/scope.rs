@@ -1,4 +1,4 @@
-use crate::{source::SourceInfo, HashSet, IndexSet, Symbol};
+use crate::{source::SourceInfo, IndexSet, Symbol};
 
 slotmap::new_key_type! { pub struct Scope; }
 
@@ -8,7 +8,7 @@ pub struct ScopeData {
     pub source: SourceInfo,
     pub parent: Option<ScopeParent>,
     pub symbols: IndexSet<Symbol>,
-    pub hoisted_symbols: HashSet<Symbol>,
+    pub hoisted_symbols: IndexSet<Symbol>,
 }
 
 impl ScopeData {

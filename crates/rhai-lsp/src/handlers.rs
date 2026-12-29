@@ -48,3 +48,6 @@ pub(crate) use debug::*;
 
 mod formatting;
 pub(crate) use formatting::*;
+
+mod signature_help;
+pub(crate) use signature_help::*;

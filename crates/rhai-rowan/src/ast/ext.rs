@@ -288,13 +288,12 @@ impl super::SwitchArmList {
 impl super::SwitchArm {
     #[must_use]
     pub fn pattern_expr(&self) -> Option<Expr> {
-        let fat_arrow = self.punct_arrow_fat_token();
+        if self.discard_token().is_some() {
+            return None;
+        }
 
-        fat_arrow
-            .and_then(|arrow| arrow.prev_sibling_or_token())
-            .and_then(SyntaxElement::into_node)
-            .and_then(Expr::cast)
-            .or_else(|| self.syntax().children().next().and_then(Expr::cast))
+        // The pattern is always the first, everything else is after a condition or an arrow.
+        self.syntax().children().next().and_then(Expr::cast)
     }
 
     #[must_use]
@@ -429,7 +428,7 @@ impl super::DefFn {
                 }
                 t.into_token()
             })
-            .nth(if self.has_kw_get() { 1 } else { 0 })
+            .nth(usize::from(self.has_kw_get() || self.has_kw_set()))
     }
 
     #[must_use]

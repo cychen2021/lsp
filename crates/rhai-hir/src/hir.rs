@@ -2,7 +2,7 @@ mod add;
 mod errors;
 mod query;
 mod remove;
-mod resolve;
+pub mod resolve;
 
 use core::ops;
 use std::sync::Arc;
@@ -31,6 +31,9 @@ pub struct Hir {
     pub(crate) types: SlotMap<Type, TypeData>,
     pub(crate) builtin_types: BuiltinTypes,
     pub(crate) module_resolver: Arc<dyn ModuleResolver>,
+    /// Types that were created during type inference,
+    /// these are replaced each time.
+    pub(crate) inferred_types: Vec<Type>,
 }
 
 impl Default for Hir {
@@ -45,6 +48,7 @@ impl Default for Hir {
             types: Default::default(),
             builtin_types: BuiltinTypes::uninit(),
             module_resolver: Arc::new(DefaultModuleResolver),
+            inferred_types: Vec::new(),
         };
         this.prepare();
         this
@@ -71,6 +75,7 @@ impl Hir {
         self.modules.clear();
         self.sources.clear();
         self.types.clear();
+        self.inferred_types.clear();
         self.builtin_types = BuiltinTypes::uninit();
         self.static_module = Module::null();
         self.prepare();
@@ -214,11 +219,10 @@ impl ops::Index<Type> for Hir {
     type Output = TypeData;
 
     fn index(&self, index: Type) -> &Self::Output {
-        assert!(!index.is_null(), "expected non-null type");
-        match self.types.get(index) {
-            Some(s) => s,
-            None => panic!("type was not found {:?}", index),
-        }
+        // Types can refer to types in other files that do not exist anymore.
+        self.types
+            .get(index)
+            .unwrap_or_else(|| &self.types[self.builtin_types.unknown])
     }
 }
 
@@ -238,6 +242,12 @@ pub struct BuiltinTypes {
     pub void: Type,
     pub unknown: Type,
     pub never: Type,
+    pub array: Type,
+    pub map: Type,
+    pub fn_ptr: Type,
+    pub blob: Type,
+    pub range: Type,
+    pub range_inclusive: Type,
 }
 
 impl BuiltinTypes {
@@ -253,6 +263,12 @@ impl BuiltinTypes {
             void: Default::default(),
             unknown: Default::default(),
             never: Default::default(),
+            array: Default::default(),
+            map: Default::default(),
+            fn_ptr: Default::default(),
+            blob: Default::default(),
+            range: Default::default(),
+            range_inclusive: Default::default(),
         }
     }
 

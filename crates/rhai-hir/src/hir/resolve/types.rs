@@ -1,534 +1,541 @@
+use super::functions::Resolved;
 use crate::{
     eval::Value,
-    hir::BuiltinTypes,
-    symbol::{ReferenceTarget, SymbolKind},
+    scope::ScopeParent,
+    source::SourceInfo,
+    symbol::{BinaryOpKind, BinarySymbol, ReferenceTarget, SymbolKind},
     ty::{Array, Function, Object, Type, TypeData},
-    HashSet, Hir, IndexMap, IndexSet, Symbol, TypeKind,
+    HashMap, HashSet, Hir, IndexMap, IndexSet, Scope, Symbol, TypeKind,
 };
-use slotmap::SlotMap;
+use rhai_rowan::T;
+
+/// Information that is collected before types are resolved.
+#[derive(Default)]
+pub(super) struct TypeResolver {
+    /// Every symbol is only processed once, it also prevents infinite recursion.
+    seen: HashSet<Symbol>,
+    /// (lhs, rhs, return type)
+    pub(super) operators: HashMap<String, Vec<(Type, Option<Type>, Type)>>,
+    /// All callable functions and property accessors in a scope.
+    functions: HashMap<(Scope, String), Vec<Symbol>>,
+    /// Values of `return` in functions and closures, and of `break` in loops.
+    results: HashMap<Symbol, Vec<Option<Symbol>>>,
+    /// Assignments of variables.
+    assignments: HashMap<Symbol, Vec<Symbol>>,
+    /// Symbols that are being called.
+    callees: HashSet<Symbol>,
+    /// Variables of `for` loops.
+    loop_variables: HashMap<Symbol, (Option<Symbol>, usize)>,
+}
 
 impl Hir {
     pub(crate) fn resolve_types_for_all_symbols(&mut self) {
-        let symbols = self.symbols.keys().collect::<Vec<_>>();
+        let mut resolver = self.type_resolver();
 
-        let mut seen = HashSet::with_capacity(symbols.len());
-        for symbol in symbols {
-            self.resolve_type_for_symbol(&mut seen, symbol);
+        for symbol in self.symbols.keys().collect::<Vec<_>>() {
+            self.resolve_type_for_symbol(&mut resolver, symbol);
         }
     }
 
-    pub(crate) fn resolve_type_aliases(&mut self) {
-        let symbols = self.symbols.keys().collect::<Vec<_>>();
+    fn type_resolver(&mut self) -> TypeResolver {
+        let mut resolver = TypeResolver::default();
+        let mut uses_this = Vec::new();
 
-        let mut to_remove = HashSet::with_capacity(symbols.len());
-
-        for symbol in symbols {
-            let visible_types: Vec<_> = self
-                .visible_symbols_from_symbol(symbol)
-                .filter_map(|sym| {
-                    if let Some(decl) = self[sym].kind.as_type_decl() {
-                        if let TypeKind::Alias(name, ty) = &self.types.get(decl.ty).unwrap().kind {
-                            Some((name.clone(), *ty))
-                        } else {
-                            None
-                        }
-                    } else {
-                        None
-                    }
-                })
-                .collect();
-
-            let symbol_data = self.symbols.get_mut(symbol).unwrap();
-
-            match &mut symbol_data.kind {
-                SymbolKind::Fn(sym) => {
-                    resolve_and_replace(
-                        &mut self.types,
-                        self.builtin_types,
-                        &mut sym.ret_ty,
-                        &mut to_remove,
-                        &visible_types,
-                    );
+        for (symbol, data) in &self.symbols {
+            match &data.kind {
+                SymbolKind::Fn(f) => resolver
+                    .functions
+                    .entry((data.parent_scope, f.name.clone()))
+                    .or_default()
+                    .push(symbol),
+                SymbolKind::Op(op) => resolver
+                    .operators
+                    .entry(op.name.clone())
+                    .or_default()
+                    .push((op.lhs_ty, op.rhs_ty, op.ret_ty)),
+                SymbolKind::Ref(r) if r.name == "this" => {
+                    uses_this.extend(self.parent_symbol(symbol, |k| matches!(k, SymbolKind::Fn(_))))
                 }
-                SymbolKind::Op(sym) => {
-                    resolve_and_replace(
-                        &mut self.types,
-                        self.builtin_types,
-                        &mut sym.lhs_ty,
-                        &mut to_remove,
-                        &visible_types,
-                    );
-
-                    if let Some(rhs_ty) = &mut sym.rhs_ty {
-                        resolve_and_replace(
-                            &mut self.types,
-                            self.builtin_types,
-                            rhs_ty,
-                            &mut to_remove,
-                            &visible_types,
-                        );
+                SymbolKind::Return(r) => {
+                    if let Some(f) = self.parent_symbol(symbol, is_function) {
+                        resolver.results.entry(f).or_default().push(r.expr);
                     }
-
-                    resolve_and_replace(
-                        &mut self.types,
-                        self.builtin_types,
-                        &mut sym.ret_ty,
-                        &mut to_remove,
-                        &visible_types,
-                    );
                 }
-                SymbolKind::Decl(sym) => {
-                    if let Some(ty) = &mut sym.ty_decl {
-                        resolve_and_replace(
-                            &mut self.types,
-                            self.builtin_types,
-                            ty,
-                            &mut to_remove,
-                            &visible_types,
-                        );
+                SymbolKind::Break(b) => {
+                    if let Some(l) = self.parent_symbol(symbol, |k| {
+                        matches!(
+                            k,
+                            SymbolKind::Loop(_) | SymbolKind::For(_) | SymbolKind::While(_)
+                        ) || is_function(k)
+                    }) {
+                        resolver.results.entry(l).or_default().push(b.expr);
+                    }
+                }
+                SymbolKind::Call(call) => resolver.callees.extend(call.lhs),
+                SymbolKind::For(f) => {
+                    let variables = self[f.scope]
+                        .symbols
+                        .iter()
+                        .take_while(|&&s| self[s].kind.as_decl().map_or(false, |d| d.is_pat));
+
+                    for (i, &variable) in variables.enumerate() {
+                        resolver.loop_variables.insert(variable, (f.cursor, i));
+                    }
+                }
+                SymbolKind::Binary(b) => {
+                    let variable = b
+                        .lhs
+                        .filter(|_| is_assignment(b))
+                        .and_then(|lhs| self[lhs].target())
+                        .and_then(|target| target.as_symbol().copied());
+
+                    if let Some(variable) = variable {
+                        resolver
+                            .assignments
+                            .entry(variable)
+                            .or_default()
+                            .push(symbol);
+                    }
+                }
+                _ => {}
+            }
+        }
+
+        // The order of symbols is arbitrary after changes.
+        for functions in resolver.functions.values_mut() {
+            functions.sort_by_key(|&f| {
+                let source = &self[f].source;
+                (source.source, source.text_range.map(|r| r.start()))
+            });
+        }
+
+        for data in self.symbols.values_mut() {
+            if let SymbolKind::Fn(f) = &mut data.kind {
+                f.uses_this = false;
+            }
+        }
+
+        for symbol in uses_this {
+            if let SymbolKind::Fn(f) = &mut self.symbol_mut(symbol).kind {
+                f.uses_this = true;
+            }
+        }
+
+        resolver
+    }
+
+    /// Find the closest parent that matches.
+    pub(super) fn parent_symbol(
+        &self,
+        symbol: Symbol,
+        matches: impl Fn(&SymbolKind) -> bool,
+    ) -> Option<Symbol> {
+        let mut scope = self[symbol].parent_scope;
+
+        loop {
+            match self.scopes.get(scope)?.parent? {
+                ScopeParent::Scope(parent) => scope = parent,
+                ScopeParent::Symbol(parent) => {
+                    if matches(&self[parent].kind) {
+                        return Some(parent);
+                    }
+                    scope = self[parent].parent_scope;
+                }
+            }
+        }
+    }
+
+    /// Replace the names of built-in types and aliases in declarations.
+    pub(crate) fn resolve_type_names(&mut self) {
+        // The aliases might be in another file that has changed.
+        let outdated = self
+            .types
+            .iter()
+            .filter_map(|(ty, data)| match &data.kind {
+                TypeKind::Alias(name, target) if !self.types.contains_key(*target) => {
+                    Some((ty, name.clone()))
+                }
+                _ => None,
+            })
+            .collect::<Vec<_>>();
+
+        for (ty, name) in outdated {
+            self.types[ty].kind = TypeKind::Unresolved(name);
+        }
+
+        let builtins = self
+            .types
+            .iter()
+            .filter_map(|(ty, data)| match &data.kind {
+                TypeKind::Unresolved(name) => Some((ty, self.builtin_type(name)?)),
+                _ => None,
+            })
+            .collect::<Vec<_>>();
+
+        for (ty, builtin) in builtins {
+            self.types[ty].kind = self.types[builtin].kind.clone();
+        }
+
+        if self.symbols.values().any(|s| s.kind.is_type_decl()) {
+            self.resolve_type_aliases();
+        }
+    }
+
+    fn resolve_type_aliases(&mut self) {
+        let mut aliases = Vec::new();
+
+        for (symbol, data) in &self.symbols {
+            let mut unresolved = Vec::new();
+
+            match &data.kind {
+                SymbolKind::Fn(f) => {
+                    self.collect_unresolved(f.ret_ty, &mut unresolved);
+                    if let Some(ty) = f.this_ty {
+                        self.collect_unresolved(ty, &mut unresolved);
+                    }
+                }
+                SymbolKind::Op(op) => {
+                    self.collect_unresolved(op.lhs_ty, &mut unresolved);
+                    self.collect_unresolved(op.ret_ty, &mut unresolved);
+                    if let Some(ty) = op.rhs_ty {
+                        self.collect_unresolved(ty, &mut unresolved);
+                    }
+                }
+                SymbolKind::Decl(decl) => {
+                    if let Some(ty) = decl.ty_decl {
+                        self.collect_unresolved(ty, &mut unresolved);
+                    }
+                }
+                SymbolKind::TypeDecl(decl) => {
+                    if let TypeKind::Alias(_, ty) = &self[decl.ty].kind {
+                        self.collect_unresolved(*ty, &mut unresolved);
                     }
                 }
                 _ => {}
             }
 
-            resolve_and_replace(
-                &mut self.types,
-                self.builtin_types,
-                &mut symbol_data.ty,
-                &mut to_remove,
-                &visible_types,
-            );
+            if unresolved.is_empty() {
+                continue;
+            }
+
+            let visible = self
+                .visible_symbols_from_symbol(symbol)
+                .chain([symbol])
+                .filter_map(|s| self[s].kind.as_type_decl())
+                .filter_map(|decl| match &self[decl.ty].kind {
+                    TypeKind::Alias(name, ty) => Some((name.trim(), *ty)),
+                    _ => None,
+                })
+                .collect::<Vec<_>>();
+
+            for (ty, name) in unresolved {
+                if let Some((name, target)) = visible.iter().find(|(n, _)| *n == name) {
+                    if *target != ty {
+                        aliases.push((ty, TypeKind::Alias((*name).to_string(), *target)));
+                    }
+                }
+            }
         }
 
-        for ty in to_remove {
-            self.remove_type(ty);
+        for (ty, kind) in aliases {
+            self.types[ty].kind = kind;
         }
     }
 
-    /// Resolve and set the type for a symbol.
-    ///
-    /// Due to references and type-inference this function might
-    /// be called recursively internally.
-    ///
-    /// In order to avoid excessive operations and infinite recursions
-    /// or loops, we track which symbol was processed already.
-    ///
-    // An intermediate collect is sometimes required to satisfy
-    // the borrow-checker. We operate on multiple elements of the
-    // same slotmap. Even if we know that the operations are disjoint,
-    // the borrow-checker does not, and we need to index into it again,
-    // or sometimes collect intermediate values into a vec.
-    // This makes some operations somewhat more inefficient, but at the same
-    // time some subtle bugs are turned into panics instead.
-    #[allow(clippy::needless_collect)]
-    pub(crate) fn resolve_type_for_symbol(&mut self, seen: &mut HashSet<Symbol>, symbol: Symbol) {
-        if seen.contains(&symbol) {
-            return;
+    fn collect_unresolved(&self, ty: Type, unresolved: &mut Vec<(Type, String)>) {
+        match &self[ty].kind {
+            TypeKind::Unresolved(name) => unresolved.push((ty, name.trim().to_string())),
+            TypeKind::Array(array) => self.collect_unresolved(array.items, unresolved),
+            TypeKind::Object(object) => {
+                for ty in object.fields.values() {
+                    self.collect_unresolved(*ty, unresolved);
+                }
+            }
+            TypeKind::Union(types) => {
+                for ty in types {
+                    self.collect_unresolved(*ty, unresolved);
+                }
+            }
+            TypeKind::Tuple(types) => {
+                for ty in types {
+                    self.collect_unresolved(*ty, unresolved);
+                }
+            }
+            _ => {}
         }
-        seen.insert(symbol);
+    }
 
-        let sym_data = self.symbols.get_mut(symbol).unwrap();
-        let source = sym_data.source;
+    /// Names of built-in types in Rhai and in Rust.
+    fn builtin_type(&self, name: &str) -> Option<Type> {
+        let types = &self.builtin_types;
+
+        let name = name.trim();
+        let name = name.strip_prefix('&').unwrap_or(name).trim_start();
+        let name = name.strip_prefix("mut ").unwrap_or(name).trim_start();
+
+        Some(match name {
+            "module" => types.module,
+            "int" | "INT" | "i64" => types.int,
+            "float" | "FLOAT" | "f64" => types.float,
+            "bool" => types.bool,
+            "char" => types.char,
+            "string" | "String" | "str" | "ImmutableString" => types.string,
+            "timestamp" | "Instant" => types.timestamp,
+            "array" | "Array" => types.array,
+            "map" | "Map" => types.map,
+            "blob" | "Blob" => types.blob,
+            "Fn" | "FnPtr" => types.fn_ptr,
+            "range" | "Range<int>" => types.range,
+            "range=" | "RangeInclusive<int>" => types.range_inclusive,
+            "void" | "()" => types.void,
+            "?" | "" | "Dynamic" | "RhaiResult" => types.unknown,
+            "!" => types.never,
+            _ => return None,
+        })
+    }
+
+    /// Resolve and set the type of a symbol, along with the types of everything it depends on.
+    fn resolve_type_for_symbol(&mut self, resolver: &mut TypeResolver, symbol: Symbol) -> Type {
+        if !resolver.seen.insert(symbol) {
+            return self[symbol].ty;
+        }
+
+        let types = self.builtin_types;
+        let kind = &self[symbol].kind;
 
         #[allow(clippy::match_same_arms)]
-        match &sym_data.kind {
-            SymbolKind::Lit(lit) => {
-                sym_data.ty = match &lit.value {
-                    Value::Int(_) => self.builtin_types.int,
-                    Value::Float(_) => self.builtin_types.float,
-                    Value::Bool(_) => self.builtin_types.bool,
-                    Value::String(_) => self.builtin_types.string,
-                    Value::Char(_) => self.builtin_types.char,
-                    Value::Unknown => self.builtin_types.unknown,
-                }
-            }
+        let ty = match kind {
+            SymbolKind::Lit(lit) => match &lit.value {
+                Value::Int(_) => types.int,
+                Value::Float(_) => types.float,
+                Value::Bool(_) => types.bool,
+                Value::String(_) => types.string,
+                Value::Char(_) => types.char,
+                Value::Unknown => types.unknown,
+            },
             SymbolKind::Ref(r) => match r.target {
-                Some(ReferenceTarget::Symbol(target_sym)) => {
-                    self.resolve_type_for_symbol(seen, target_sym);
-                    let target_sym_data = self.symbols.get(target_sym).unwrap();
-                    self.symbols.get_mut(symbol).unwrap().ty = target_sym_data.ty;
+                // The properties and methods are already resolved with the parent expression.
+                _ if r.field_access => return self[symbol].ty,
+                Some(ReferenceTarget::Symbol(target)) => {
+                    self.resolve_type_for_symbol(resolver, target)
                 }
-                Some(ReferenceTarget::Module(_)) => {
-                    sym_data.ty = self.builtin_types.module;
-                }
-                None => sym_data.ty = self.builtin_types.unknown,
+                Some(ReferenceTarget::Module(_)) => types.module,
+                None if r.name == "this" => self
+                    .parent_symbol(symbol, is_function)
+                    .and_then(|f| self[f].kind.as_fn())
+                    .and_then(|f| f.this_ty)
+                    .unwrap_or(types.unknown),
+                None => types.unknown,
             },
             SymbolKind::Decl(decl) => {
-                let ty = if let Some(ty) = decl.ty_decl {
+                if let Some(ty) = decl.ty_decl {
                     ty
-                } else if let Some(val) = decl.value {
-                    self.resolve_type_for_symbol(seen, val);
-                    self.symbols.get(val).unwrap().ty
+                } else if let Some(&(iterable, index)) = resolver.loop_variables.get(&symbol) {
+                    match (iterable, index) {
+                        (Some(iterable), 0) => {
+                            let ty = self.resolve_type_for_symbol(resolver, iterable);
+                            self.item_type(ty)
+                        }
+                        // The second variable is a counter.
+                        (_, 1) => types.int,
+                        _ => types.unknown,
+                    }
+                } else if decl.is_param || decl.is_pat || decl.is_import {
+                    types.unknown
                 } else {
-                    self.builtin_types.unknown
-                };
-
-                self.symbols.get_mut(symbol).unwrap().ty = ty;
+                    let ty = match decl.value {
+                        Some(value) => self.resolve_type_for_symbol(resolver, value),
+                        None => types.void,
+                    };
+                    self.resolve_assignments(resolver, symbol, ty)
+                }
             }
             SymbolKind::Block(block) => {
-                if let Some(last_symbol) = self
-                    .scopes
-                    .get(block.scope)
-                    .unwrap()
-                    .symbols
-                    .last()
-                    .copied()
-                {
-                    self.resolve_type_for_symbol(seen, last_symbol);
-                    self.symbols.get_mut(symbol).unwrap().ty =
-                        self.symbols.get(last_symbol).unwrap().ty;
-                }
+                let scope = block.scope;
+                self.resolve_scope_type(resolver, scope)
             }
             SymbolKind::Switch(switch) => {
-                let mut switch_types = IndexSet::default();
-                let switch_arm_exprs = switch
+                let mut has_default = false;
+                let values = switch
                     .arms
                     .iter()
-                    .filter_map(|arm| arm.value_expr)
-                    .collect::<Vec<_>>();
-                for arm_expr in switch_arm_exprs {
-                    self.resolve_type_for_symbol(seen, arm_expr);
-                    switch_types.insert(self.symbols.get(arm_expr).unwrap().ty);
-                }
-                self.symbols.get_mut(symbol).unwrap().ty = if switch_types.is_empty() {
-                    self.builtin_types.void
-                } else if switch_types.len() == 1 {
-                    switch_types.pop().unwrap()
-                } else {
-                    self.types.insert(TypeData {
-                        source,
-                        kind: TypeKind::Union(switch_types),
-                        protected: false,
+                    .filter_map(|arm| {
+                        has_default |= arm.condition_expr.is_none()
+                            && arm
+                                .pat_expr
+                                .map_or(false, |p| matches!(&self[p].kind, SymbolKind::Discard(_)));
+                        arm.value_expr
                     })
-                };
+                    .collect::<Vec<_>>();
+
+                let mut value_types = values
+                    .into_iter()
+                    .map(|value| self.resolve_type_for_symbol(resolver, value))
+                    .collect::<Vec<_>>();
+
+                if !has_default {
+                    value_types.push(types.void);
+                }
+
+                self.union_type(value_types)
             }
-            SymbolKind::If(if_sym) => {
-                let branch_symbols = if_sym
+            SymbolKind::If(if_symbol) => {
+                let has_else = if_symbol
+                    .branches
+                    .last()
+                    .map_or(false, |(condition, _)| condition.is_none())
+                    && if_symbol.branches.len() > 1;
+
+                let branches = if_symbol
                     .branches
                     .iter()
-                    .map(|(_, scope)| self.scopes.get(*scope).unwrap().symbols.last().copied())
+                    .map(|(_, scope)| *scope)
                     .collect::<Vec<_>>();
 
-                for branch_sym in branch_symbols.iter().filter_map(|&s| s) {
-                    self.resolve_type_for_symbol(seen, branch_sym);
+                let mut branch_types = branches
+                    .into_iter()
+                    .map(|scope| self.resolve_scope_type(resolver, scope))
+                    .collect::<Vec<_>>();
+
+                if !has_else {
+                    branch_types.push(types.void);
                 }
 
-                let mut branch_types = branch_symbols
-                    .into_iter()
-                    .map(|sym| match sym {
-                        Some(last_branch_sym) => self.symbols.get(last_branch_sym).unwrap().ty,
-                        None => self.builtin_types.void,
-                    })
-                    .collect::<IndexSet<_>>();
-
-                self.symbols.get_mut(symbol).unwrap().ty = if branch_types.is_empty() {
-                    self.builtin_types.void
-                } else if branch_types.len() == 1 {
-                    branch_types.pop().unwrap()
-                } else {
-                    self.types.insert(TypeData {
-                        source,
-                        kind: TypeKind::Union(branch_types),
-                        protected: false,
-                    })
-                };
+                self.union_type(branch_types)
             }
             SymbolKind::Fn(f) => {
-                let scope = f.scope;
-                let is_def = f.is_def;
-
-                let ret_ty = f.ret_ty;
-
-                let params = self
-                    .scopes
-                    .get(f.scope)
-                    .unwrap()
-                    .symbols
-                    .iter()
-                    .copied()
-                    .take_while(|&sym| self.symbols.get(sym).unwrap().is_param())
-                    .map(|sym| {
-                        let sym_data = self.symbols.get(sym).unwrap();
-                        let decl = sym_data.kind.as_decl().unwrap();
-                        (decl.name.clone(), sym)
-                    })
-                    .collect::<Vec<_>>();
-
-                for (_, param) in &params {
-                    self.resolve_type_for_symbol(seen, *param);
-                }
-
-                let params = params
-                    .into_iter()
-                    .map(|(name, sym)| (name, self.symbols.get(sym).unwrap().ty))
-                    .collect::<Vec<_>>();
+                let (scope, is_def, ret_ty) = (f.scope, f.is_def, f.ret_ty);
+                let params = self.resolve_params(resolver, scope);
 
                 let ret = if is_def {
                     ret_ty
-                } else if let Some(last_expr) = self
-                    .scopes
-                    .get(scope)
-                    .unwrap()
-                    .symbols
-                    .iter()
-                    .copied()
-                    .find(|&sym| !self.symbols.get(sym).unwrap().is_param())
-                {
-                    self.resolve_type_for_symbol(seen, last_expr);
-                    self.symbols.get(last_expr).unwrap().ty
                 } else {
-                    self.builtin_types.unknown
+                    let last = self.resolve_scope_type(resolver, scope);
+                    self.resolve_results(resolver, symbol, last)
                 };
 
-                self.symbols.get_mut(symbol).unwrap().ty = self.types.insert(TypeData {
-                    source,
-                    protected: false,
-                    kind: TypeKind::Fn(Function {
-                        is_closure: false,
-                        params,
-                        ret,
-                    }),
-                });
+                self.infer(TypeKind::Fn(Function {
+                    is_closure: false,
+                    params,
+                    ret,
+                }))
             }
             SymbolKind::Closure(f) => {
-                let scope = f.scope;
+                let (scope, expr) = (f.scope, f.expr);
+                let params = self.resolve_params(resolver, scope);
 
-                let params = self
-                    .scopes
-                    .get(f.scope)
-                    .unwrap()
-                    .symbols
-                    .iter()
-                    .copied()
-                    .take_while(|&sym| self.symbols.get(sym).unwrap().is_param())
-                    .map(|sym| {
-                        let sym_data = self.symbols.get(sym).unwrap();
-                        let decl = sym_data.kind.as_decl().unwrap();
-                        (decl.name.clone(), sym)
-                    })
-                    .collect::<Vec<_>>();
-
-                for (_, param) in &params {
-                    self.resolve_type_for_symbol(seen, *param);
-                }
-
-                let params = params
-                    .into_iter()
-                    .map(|(name, sym)| (name, self.symbols.get(sym).unwrap().ty))
-                    .collect::<Vec<_>>();
-
-                let ret = if let Some(last_expr) = self
-                    .scopes
-                    .get(scope)
-                    .unwrap()
-                    .symbols
-                    .iter()
-                    .copied()
-                    .find(|&sym| !self.symbols.get(sym).unwrap().is_param())
-                {
-                    self.resolve_type_for_symbol(seen, last_expr);
-                    self.symbols.get(last_expr).unwrap().ty
-                } else {
-                    self.builtin_types.unknown
+                let last = match expr {
+                    Some(expr) => self.resolve_value(resolver, expr),
+                    None => types.void,
                 };
+                let ret = self.resolve_results(resolver, symbol, last);
 
-                self.symbols.get_mut(symbol).unwrap().ty = self.types.insert(TypeData {
-                    source,
-                    protected: false,
-                    kind: TypeKind::Fn(Function {
-                        is_closure: false,
-                        params,
-                        ret,
-                    }),
-                });
+                self.infer(TypeKind::Fn(Function {
+                    is_closure: false,
+                    params,
+                    ret,
+                }))
             }
             SymbolKind::Call(call) => {
-                if let Some(lhs) = call.lhs {
-                    self.resolve_type_for_symbol(seen, lhs);
-                    let ty_data = self.types.get(self.symbols.get(lhs).unwrap().ty).unwrap();
-
-                    let ty = if let Some(ty_fn) = ty_data.kind.as_fn() {
-                        ty_fn.ret
-                    } else {
-                        self.builtin_types.unknown
-                    };
-
-                    self.symbols.get_mut(symbol).unwrap().ty = ty;
-                }
-            }
-            SymbolKind::Index(idx) => {
-                if let Some(base) = idx.base {
-                    self.resolve_type_for_symbol(seen, base);
-                    let ty_data = self.types.get(self.symbols.get(base).unwrap().ty).unwrap();
-
-                    let ty = if let Some(arr) = ty_data.kind.as_array() {
-                        arr.items
-                    } else {
-                        self.builtin_types.unknown
-                    };
-
-                    self.symbols.get_mut(symbol).unwrap().ty = ty;
-                }
-            }
-            SymbolKind::Array(arr) => {
-                let elems = arr.values.clone();
-
-                for elem in &elems {
-                    self.resolve_type_for_symbol(seen, *elem);
-                }
-
-                let mut types = elems
+                let (lhs, arguments) = (call.lhs, call.arguments.clone());
+                let args = arguments
                     .into_iter()
-                    .map(|sym| self.symbols.get(sym).unwrap().ty)
-                    .collect::<IndexSet<_>>();
-
-                let items = if types.is_empty() {
-                    self.builtin_types.void
-                } else if types.len() == 1 {
-                    types.pop().unwrap()
-                } else {
-                    self.types.insert(TypeData {
-                        source,
-                        kind: TypeKind::Union(types),
-                        protected: false,
-                    })
-                };
-
-                let arr_ty = self.types.insert(TypeData {
-                    source,
-                    kind: TypeKind::Array(Array { items }),
-                    protected: false,
-                });
-
-                self.symbols.get_mut(symbol).unwrap().ty = arr_ty;
-            }
-            SymbolKind::Object(o) => {
-                let fields = o
-                    .fields
-                    .iter()
-                    .filter_map(|(name, field)| field.value.map(|val| (name.clone(), val)))
+                    .map(|arg| self.resolve_type_for_symbol(resolver, arg))
                     .collect::<Vec<_>>();
 
-                for (_, field) in &fields {
-                    self.resolve_type_for_symbol(seen, *field);
+                match lhs {
+                    Some(lhs) => self.resolve_call(resolver, lhs, &args),
+                    None => types.unknown,
                 }
+            }
+            SymbolKind::Index(index) => {
+                let (base, index) = (index.base, index.index);
+                let base_ty =
+                    base.map_or(types.unknown, |s| self.resolve_type_for_symbol(resolver, s));
+                let index_ty =
+                    index.map_or(types.unknown, |s| self.resolve_type_for_symbol(resolver, s));
+
+                self.resolve_index(resolver, symbol, (base_ty, index_ty), index)
+            }
+            SymbolKind::Array(array) => {
+                let values = array.values.clone();
+
+                if values.is_empty() {
+                    types.array
+                } else {
+                    let items = values
+                        .into_iter()
+                        .map(|value| self.resolve_type_for_symbol(resolver, value))
+                        .collect();
+                    let items = self.union_type(items);
+                    self.infer(TypeKind::Array(Array { items }))
+                }
+            }
+            SymbolKind::Object(object) => {
+                let fields = object
+                    .fields
+                    .iter()
+                    .filter_map(|(name, field)| Some((name.clone(), field.value?)))
+                    .collect::<Vec<_>>();
 
                 let fields = fields
                     .into_iter()
-                    .map(|(name, sym)| (name, self.symbols.get(sym).unwrap().ty))
+                    .map(|(name, value)| (name, self.resolve_type_for_symbol(resolver, value)))
                     .collect::<IndexMap<_, _>>();
 
-                self.symbols.get_mut(symbol).unwrap().ty = self.types.insert(TypeData {
-                    source,
-                    kind: TypeKind::Object(Object { fields }),
-                    protected: false,
-                });
+                self.infer(TypeKind::Object(Object { fields }))
             }
-
-            SymbolKind::Path(p) => {
-                if let Some(&path_sym) = p.segments.last() {
-                    self.resolve_type_for_symbol(seen, path_sym);
-                    self.symbols.get_mut(symbol).unwrap().ty =
-                        self.symbols.get(path_sym).unwrap().ty;
-                }
-            }
+            SymbolKind::Path(p) => match p.segments.last().copied() {
+                Some(segment) => self.resolve_type_for_symbol(resolver, segment),
+                None => types.unknown,
+            },
             SymbolKind::Binary(b) => {
                 let (lhs, rhs) = (b.lhs, b.rhs);
-                let lookup_text = b.lookup_text.clone();
 
-                let ty = if b.is_field_access() {
-                    lhs.map(|lhs| {
-                        self.resolve_type_for_symbol(seen, lhs);
-                        lhs
-                    })
-                    .and_then(|lhs| self[self[lhs].ty].kind.as_object())
-                    .and_then(|object| Some((object, rhs.and_then(|rhs| self[rhs].name(self))?)))
-                    .and_then(|(object, field_name)| object.fields.get(field_name))
-                    .copied()
-                } else {
-                    match (lhs, rhs) {
-                        (Some(lhs), Some(rhs)) => {
-                            self.resolve_type_for_symbol(seen, lhs);
-                            self.resolve_type_for_symbol(seen, rhs);
+                if b.is_field_access() {
+                    let receiver = lhs.map_or(types.unknown, |lhs| {
+                        self.resolve_type_for_symbol(resolver, lhs)
+                    });
 
-                            let lhs_ty = self[lhs].ty;
-                            let rhs_ty = self[rhs].ty;
-
-                            // (lhs, rhs, ret)
-                            let mut op_types = self
-                                .symbols
-                                .keys()
-                                .filter_map(|sym| {
-                                    if let Some(op) = self[sym].kind.as_op() {
-                                        if op.name == lookup_text
-                                            && op.lhs_ty.is(self, lhs_ty, false)
-                                            && op.rhs_ty?.is(self, rhs_ty, false)
-                                        {
-                                            Some((op.lhs_ty, op.rhs_ty?, op.ret_ty))
-                                        } else {
-                                            None
-                                        }
-                                    } else {
-                                        None
-                                    }
-                                })
-                                .collect::<Vec<_>>();
-
-                            let exact_types = op_types
-                                .iter()
-                                .find(|(op_lhs, op_rhs, _)| {
-                                    op_lhs.is(self, lhs_ty, true) && op_rhs.is(self, rhs_ty, true)
-                                })
-                                .copied();
-
-                            exact_types.or_else(|| op_types.pop()).map(|(.., ty)| ty)
-                        }
-                        _ => None,
+                    match rhs {
+                        // This is done with the call.
+                        Some(_) if resolver.callees.contains(&symbol) => types.unknown,
+                        Some(property) => self.resolve_property(resolver, receiver, property),
+                        None => types.unknown,
                     }
-                };
-
-                if let Some(ty) = ty {
-                    self.symbols.get_mut(symbol).unwrap().ty = ty;
                 } else {
-                    self.symbols.get_mut(symbol).unwrap().ty = self.builtin_types.unknown;
+                    let is_assignment = is_assignment(b);
+                    let name = b.lookup_text.clone();
+                    let lhs = lhs.map(|s| self.resolve_type_for_symbol(resolver, s));
+                    let rhs = rhs.map(|s| self.resolve_type_for_symbol(resolver, s));
+
+                    if is_assignment {
+                        types.void
+                    } else {
+                        self.resolve_operator(
+                            resolver,
+                            &name,
+                            lhs.unwrap_or(types.unknown),
+                            rhs.unwrap_or(types.unknown),
+                        )
+                    }
                 }
             }
             SymbolKind::Unary(u) => {
-                let lookup_text = u.lookup_text.clone();
-                if let Some(rhs_ty) = u.rhs.map(|rhs| self[rhs].ty) {
-                    // (lhs/rhs, ret)
-                    let mut op_types = self
-                        .symbols
-                        .keys()
-                        .filter_map(|sym| {
-                            if let Some(op) = self[sym].kind.as_op() {
-                                if op.name == lookup_text
-                                    && op.rhs_ty.is_none()
-                                    && op.lhs_ty.is(self, rhs_ty, false)
-                                {
-                                    Some((op.lhs_ty, op.ret_ty))
-                                } else {
-                                    None
-                                }
-                            } else {
-                                None
-                            }
-                        })
-                        .collect::<Vec<_>>();
+                let (name, rhs) = (u.lookup_text.clone(), u.rhs);
+                let rhs = rhs.map_or(types.unknown, |s| self.resolve_type_for_symbol(resolver, s));
 
-                    let exact_types = op_types
-                        .iter()
-                        .find(|(op_lhs, _)| op_lhs.is(self, rhs_ty, true))
-                        .copied();
-
-                    let ty = exact_types
-                        .map(|(_, ret)| ret)
-                        .or_else(|| op_types.pop().map(|(_, ret)| ret))
-                        .or(Some(rhs_ty))
-                        .unwrap_or(self.builtin_types.unknown);
-
-                    self.symbols.get_mut(symbol).unwrap().ty = ty;
+                match (name.as_str(), &self[self.unalias(rhs)].kind) {
+                    ("!", _) => types.bool,
+                    ("-" | "+", TypeKind::Int | TypeKind::Float) => rhs,
+                    _ => self
+                        .select_operator(resolver, &name, rhs, None)
+                        .unwrap_or(types.unknown),
                 }
+            }
+            SymbolKind::Loop(_) => self.resolve_results(resolver, symbol, types.never),
+            SymbolKind::For(_) | SymbolKind::While(_) => {
+                self.resolve_results(resolver, symbol, types.void)
             }
             SymbolKind::Throw(_)
             | SymbolKind::Break(_)
@@ -537,88 +544,455 @@ impl Hir {
             | SymbolKind::Virtual(_)
             | SymbolKind::Discard(_)
             | SymbolKind::Op(_)
-            | SymbolKind::Try(_)
-            | SymbolKind::TypeDecl(_) => {
-                sym_data.ty = self.builtin_types.never;
+            | SymbolKind::TypeDecl(_) => types.never,
+            SymbolKind::Try(t) => {
+                let (try_scope, catch_scope) = (t.try_scope, t.catch_scope);
+                let try_ty = self.resolve_scope_type(resolver, try_scope);
+                let catch_ty = self.resolve_scope_type(resolver, catch_scope);
+                self.union_type(vec![try_ty, catch_ty])
             }
-            SymbolKind::Import(_)
-            | SymbolKind::Export(_)
-            | SymbolKind::For(_)
-            | SymbolKind::Loop(_)
-            | SymbolKind::While(_) => {
-                sym_data.ty = self.builtin_types.void;
+            SymbolKind::Import(_) | SymbolKind::Export(_) => types.void,
+        };
+
+        self.symbol_mut(symbol).ty = ty;
+        ty
+    }
+
+    /// The type of a statement if it is used as a value.
+    fn resolve_value(&mut self, resolver: &mut TypeResolver, symbol: Symbol) -> Type {
+        let ty = self.resolve_type_for_symbol(resolver, symbol);
+
+        match &self[symbol].kind {
+            SymbolKind::Decl(_) | SymbolKind::Fn(_) => self.builtin_types.void,
+            _ => ty,
+        }
+    }
+
+    /// The value of a scope is always the value of the last statement.
+    fn resolve_scope_type(&mut self, resolver: &mut TypeResolver, scope: Scope) -> Type {
+        let last = self[scope]
+            .symbols
+            .last()
+            .copied()
+            .filter(|&s| !self[s].is_param());
+
+        match last {
+            Some(last) => self.resolve_value(resolver, last),
+            None => self.builtin_types.void,
+        }
+    }
+
+    /// Add the types of the `return` or `break` statements.
+    fn resolve_results(&mut self, resolver: &mut TypeResolver, symbol: Symbol, ty: Type) -> Type {
+        let mut result_types = vec![ty];
+
+        for result in resolver.results.get(&symbol).cloned().unwrap_or_default() {
+            result_types.push(match result {
+                Some(result) => self.resolve_type_for_symbol(resolver, result),
+                None => self.builtin_types.void,
+            });
+        }
+
+        self.union_type(result_types)
+    }
+
+    fn resolve_params(&mut self, resolver: &mut TypeResolver, scope: Scope) -> Vec<(String, Type)> {
+        let params = self[scope]
+            .symbols
+            .iter()
+            .copied()
+            .take_while(|&s| self[s].is_param())
+            .collect::<Vec<_>>();
+
+        params
+            .into_iter()
+            .map(|param| {
+                let ty = self.resolve_type_for_symbol(resolver, param);
+                (self[param].name(self).unwrap_or_default().to_string(), ty)
+            })
+            .collect()
+    }
+
+    /// A variable can have any of the types that were assigned to it.
+    fn resolve_assignments(
+        &mut self,
+        resolver: &mut TypeResolver,
+        variable: Symbol,
+        initial: Type,
+    ) -> Type {
+        let assignments = match resolver.assignments.get(&variable) {
+            Some(a) => a.clone(),
+            None => return initial,
+        };
+
+        // The variable might be used in the new value, e.g. `i = i + 1`.
+        self.symbol_mut(variable).ty = initial;
+
+        let mut assigned_types = vec![initial];
+
+        for assignment in assignments {
+            let (name, value) = match self[assignment].kind.as_binary() {
+                Some(b) => (b.lookup_text.clone(), b.rhs),
+                None => continue,
+            };
+
+            let value = match value {
+                Some(value) => self.resolve_type_for_symbol(resolver, value),
+                None => continue,
+            };
+
+            if name == "=" {
+                assigned_types.push(value);
+            } else {
+                // `a += b` normally does not change the type, except for e.g. integers and floats.
+                let ty =
+                    self.resolve_operator(resolver, name.trim_end_matches('='), initial, value);
+
+                if !self[ty].kind.is_unknown() {
+                    assigned_types.push(ty);
+                }
+            }
+        }
+
+        self.union_type(assigned_types)
+    }
+
+    fn resolve_operator(
+        &mut self,
+        resolver: &TypeResolver,
+        name: &str,
+        lhs: Type,
+        rhs: Type,
+    ) -> Type {
+        let types = self.builtin_types;
+
+        if let Some(ty) = self.select_operator(resolver, name, lhs, Some(rhs)) {
+            return ty;
+        }
+
+        match name {
+            "&&" | "||" | "in" | "!in" | "==" | "!=" | "<" | "<=" | ">" | ">=" => types.bool,
+            ".." => types.range,
+            "..=" => types.range_inclusive,
+            // The left side is not `()` if it is used.
+            "??" => {
+                let lhs = match &self[lhs].kind {
+                    TypeKind::Union(types) => {
+                        let types = types
+                            .iter()
+                            .copied()
+                            .filter(|&ty| !self[ty].kind.is_void())
+                            .collect();
+                        self.union_type(types)
+                    }
+                    TypeKind::Void => return rhs,
+                    _ => lhs,
+                };
+                self.union_type(vec![lhs, rhs])
+            }
+            // The most important built-in operators, in case they are not in a definition file.
+            "+" | "-" | "*" | "/" | "%" | "**" => {
+                let lhs = self.unalias(lhs);
+                let rhs = self.unalias(rhs);
+
+                match (&self[lhs].kind, &self[rhs].kind) {
+                    (TypeKind::Int, TypeKind::Int) => types.int,
+                    (TypeKind::Int | TypeKind::Float, TypeKind::Int | TypeKind::Float) => {
+                        types.float
+                    }
+                    (TypeKind::String, TypeKind::String | TypeKind::Char)
+                    | (TypeKind::Char, TypeKind::String)
+                        if name == "+" =>
+                    {
+                        types.string
+                    }
+                    _ => types.unknown,
+                }
+            }
+            _ => types.unknown,
+        }
+    }
+
+    fn resolve_property(
+        &mut self,
+        resolver: &mut TypeResolver,
+        receiver: Type,
+        property: Symbol,
+    ) -> Type {
+        let unknown = self.builtin_types.unknown;
+
+        let name = match self[property].kind.as_reference() {
+            Some(r) if r.field_access => r.name.clone(),
+            // This is not possible in Rhai.
+            _ => return unknown,
+        };
+
+        if let TypeKind::Object(object) = &self[self.unalias(receiver)].kind {
+            if let Some(&ty) = object.fields.get(&name) {
+                self.symbol_mut(property).ty = ty;
+                return ty;
+            }
+        }
+
+        let accessors = self.functions_by_name(resolver, property, &name);
+        let (getters, setters): (Vec<_>, Vec<_>) = accessors
+            .into_iter()
+            .filter(|&s| matches!(&self[s].kind, SymbolKind::Fn(f) if f.getter || f.setter))
+            .partition(|&s| matches!(&self[s].kind, SymbolKind::Fn(f) if f.getter));
+
+        let mut resolved = self.select_function(getters.into_iter(), Some(receiver), &[]);
+
+        if resolved.candidates.is_empty() {
+            resolved = self.select_function(setters.into_iter(), Some(receiver), &[unknown]);
+
+            // Setters do not return the value.
+            resolved.ty = resolved
+                .target
+                .and_then(|setter| self.params(setter).nth(1))
+                .map(|(_, ty)| ty);
+        }
+
+        let ty = resolved.ty.unwrap_or(unknown);
+        self.set_function(property, resolved);
+        self.symbol_mut(property).ty = ty;
+        ty
+    }
+
+    fn resolve_call(&mut self, resolver: &mut TypeResolver, callee: Symbol, args: &[Type]) -> Type {
+        let unknown = self.builtin_types.unknown;
+        let callee_ty = self.resolve_type_for_symbol(resolver, callee);
+
+        // The last part of the callee, the receiver of a method, and all the functions.
+        let (reference, receiver, functions) = match &self[callee].kind {
+            SymbolKind::Binary(b) if b.is_field_access() => {
+                let receiver = b.lhs.map_or(unknown, |lhs| self[lhs].ty);
+
+                let method = match b.rhs {
+                    Some(rhs) if self[rhs].kind.is_reference() => rhs,
+                    _ => return unknown,
+                };
+                let name = self[method].name(self).unwrap_or_default().to_string();
+
+                match &self[self.unalias(receiver)].kind {
+                    // Functions in object maps can be called like methods.
+                    TypeKind::Object(object) => match object.fields.get(&name) {
+                        Some(&ty) if self[ty].kind.is_unknown() => return unknown,
+                        Some(&ty) => {
+                            if let TypeKind::Fn(f) = &self[ty].kind {
+                                let ret = f.ret;
+                                self.symbol_mut(method).ty = ty;
+                                return ret;
+                            }
+                        }
+                        None => {}
+                    },
+                    TypeKind::Fn(f) if name == "call" => return f.ret,
+                    _ => {}
+                }
+
+                let functions = self.functions_by_name(resolver, method, &name);
+                (method, Some(receiver), functions)
+            }
+            SymbolKind::Ref(_) | SymbolKind::Path(_) => {
+                let reference = match &self[callee].kind {
+                    SymbolKind::Path(p) => p.segments.last().copied(),
+                    _ => Some(callee),
+                };
+
+                let function = reference
+                    .and_then(|r| self[r].target())
+                    .and_then(|t| t.as_symbol().copied())
+                    .filter(|&s| self[s].kind.is_fn());
+
+                match (reference, function) {
+                    (Some(reference), Some(function)) => {
+                        let name = self[function].name(self).unwrap_or_default().to_string();
+                        let is_path = self[callee].kind.is_path();
+
+                        // There might be other functions with the same name.
+                        let functions = if is_path {
+                            resolver
+                                .functions
+                                .get(&(self[function].parent_scope, name))
+                                .cloned()
+                                .unwrap_or_default()
+                        } else {
+                            self.functions_by_name(resolver, reference, &name)
+                        };
+
+                        (reference, None, functions)
+                    }
+                    _ => return self[callee_ty].kind.as_fn().map_or(unknown, |f| f.ret),
+                }
+            }
+            _ => return self[callee_ty].kind.as_fn().map_or(unknown, |f| f.ret),
+        };
+
+        let functions = functions
+            .into_iter()
+            .filter(|&s| self[s].kind.as_fn().map_or(false, |f| f.is_callable()))
+            .collect::<Vec<_>>();
+
+        for &function in &functions {
+            self.resolve_type_for_symbol(resolver, function);
+        }
+
+        let resolved = self.select_function(functions.into_iter(), receiver, args);
+        let ty = resolved.ty.unwrap_or(unknown);
+
+        if let Some(target) = resolved.target {
+            self.symbol_mut(reference).ty = self[target].ty;
+            self.symbol_mut(callee).ty = self[target].ty;
+        }
+
+        self.set_function(reference, resolved);
+        ty
+    }
+
+    /// Functions that can be used from the file of the symbol, regardless of types.
+    fn functions_by_name(
+        &self,
+        resolver: &TypeResolver,
+        symbol: Symbol,
+        name: &str,
+    ) -> Vec<Symbol> {
+        let source = match self[symbol].source.source {
+            Some(s) => s,
+            None => return Vec::new(),
+        };
+
+        self.method_scopes(source)
+            .filter_map(|scope| resolver.functions.get(&(scope, name.to_string())))
+            .flatten()
+            .copied()
+            .collect()
+    }
+
+    fn set_function(&mut self, reference: Symbol, resolved: Resolved) {
+        let previous = match &mut self.symbol_mut(reference).kind {
+            SymbolKind::Ref(r) => {
+                r.candidates = resolved.candidates;
+                let previous = r.target;
+
+                if let Some(target) = resolved.target {
+                    r.target = Some(ReferenceTarget::Symbol(target));
+                }
+
+                previous
+            }
+            _ => return,
+        };
+
+        if let Some(target) = resolved.target {
+            if let Some(ReferenceTarget::Symbol(previous)) = previous {
+                if let SymbolKind::Fn(f) = &mut self.symbol_mut(previous).kind {
+                    f.references.remove(&reference);
+                }
+            }
+
+            if let SymbolKind::Fn(f) = &mut self.symbol_mut(target).kind {
+                f.references.insert(reference);
             }
         }
     }
-}
 
-fn resolve_and_replace(
-    types: &mut SlotMap<Type, TypeData>,
-    builtin_types: BuiltinTypes,
-    ty: &mut Type,
-    to_remove: &mut HashSet<Type>,
-    visible_types: &[(String, Type)],
-) {
-    if let Some(ty_data) = types.get(*ty) {
-        if let TypeKind::Unresolved(r) = &ty_data.kind {
-            match r.trim() {
-                "module" => {
-                    to_remove.insert(*ty);
-                    *ty = builtin_types.module;
-                }
-                "int" => {
-                    to_remove.insert(*ty);
-                    *ty = builtin_types.int;
-                }
-                "float" => {
-                    to_remove.insert(*ty);
-                    *ty = builtin_types.float;
-                }
-                "bool" => {
-                    to_remove.insert(*ty);
-                    *ty = builtin_types.bool;
-                }
-                "char" => {
-                    to_remove.insert(*ty);
-                    *ty = builtin_types.char;
-                }
-                "String" => {
-                    to_remove.insert(*ty);
-                    *ty = builtin_types.string;
-                }
-                "timestamp" => {
-                    to_remove.insert(*ty);
-                    *ty = builtin_types.timestamp;
-                }
-                "void" | "()" => {
-                    to_remove.insert(*ty);
-                    *ty = builtin_types.void;
-                }
-                "?" => {
-                    to_remove.insert(*ty);
-                    *ty = builtin_types.unknown;
-                }
-                "!" => {
-                    to_remove.insert(*ty);
-                    *ty = builtin_types.never;
-                }
-                name => {
-                    if let Some((name, alias_ty)) =
-                        visible_types.iter().find(|(def_name, _)| def_name == name)
-                    {
-                        // to_remove.insert(*ty);
-                        let original_ty_source = types.get(*ty).unwrap().source;
+    fn resolve_index(
+        &mut self,
+        resolver: &TypeResolver,
+        symbol: Symbol,
+        (base_ty, index_ty): (Type, Type),
+        index: Option<Symbol>,
+    ) -> Type {
+        let types = self.builtin_types;
+        let is_range = matches!(&self[self.unalias(index_ty)].kind, TypeKind::Primitive(name) if name.starts_with("range"));
 
-                        *ty = types.insert(TypeData {
-                            source: original_ty_source,
-                            kind: TypeKind::Alias(name.clone(), *alias_ty),
-                            protected: false,
-                        });
+        match &self[self.unalias(base_ty)].kind {
+            TypeKind::Array(array) if !is_range => array.items,
+            TypeKind::String if is_range => types.string,
+            TypeKind::String => types.char,
+            TypeKind::Int if is_range => types.int,
+            TypeKind::Int => types.bool,
+            TypeKind::Primitive(name) if name == "blob" && !is_range => types.int,
+            TypeKind::Object(object) => index
+                .and_then(|index| self[index].value().as_string())
+                .and_then(|name| object.fields.get(name))
+                .copied()
+                .unwrap_or(types.unknown),
+            TypeKind::Unknown => types.unknown,
+            _ => {
+                let indexers = self.functions_by_name(resolver, symbol, "index$get$");
+                self.select_function(indexers.into_iter(), Some(base_ty), &[index_ty])
+                    .ty
+                    .unwrap_or(types.unknown)
+            }
+        }
+    }
+
+    /// The type of the items if a value is used in a `for` loop.
+    fn item_type(&self, ty: Type) -> Type {
+        match &self[self.unalias(ty)].kind {
+            TypeKind::Array(array) => array.items,
+            TypeKind::String => self.builtin_types.char,
+            TypeKind::Primitive(name) if matches!(name.as_str(), "range" | "range=" | "blob") => {
+                self.builtin_types.int
+            }
+            _ => self.builtin_types.unknown,
+        }
+    }
+
+    /// Any of the types, or unknown if one of them is unknown.
+    fn union_type(&mut self, types: Vec<Type>) -> Type {
+        let mut union = Vec::<Type>::new();
+        let mut has_types = false;
+
+        for ty in types {
+            let members = match &self[ty].kind {
+                TypeKind::Union(types) => types.iter().copied().collect(),
+                _ => vec![ty],
+            };
+
+            for ty in members {
+                has_types = true;
+
+                match &self[ty].kind {
+                    TypeKind::Unknown => return self.builtin_types.unknown,
+                    // The value is never used.
+                    TypeKind::Never => {}
+                    _ => {
+                        if !union.iter().any(|&other| other.is(self, ty, true)) {
+                            union.push(ty);
+                        }
                     }
                 }
             }
         }
-    } else {
-        *ty = builtin_types.unknown;
+
+        match union.as_slice() {
+            [] if has_types => self.builtin_types.never,
+            [] => self.builtin_types.void,
+            [ty] => *ty,
+            _ => self.infer(TypeKind::Union(union.into_iter().collect::<IndexSet<_>>())),
+        }
     }
+
+    fn infer(&mut self, kind: TypeKind) -> Type {
+        let ty = self.types.insert(TypeData {
+            source: SourceInfo::default(),
+            protected: false,
+            kind,
+        });
+        self.inferred_types.push(ty);
+        ty
+    }
+}
+
+fn is_function(kind: &SymbolKind) -> bool {
+    matches!(kind, SymbolKind::Fn(_) | SymbolKind::Closure(_))
+}
+
+fn is_assignment(b: &BinarySymbol) -> bool {
+    matches!(
+        &b.op,
+        Some(BinaryOpKind::Regular(op)) if op.is_assignment_op() || *op == T!["="]
+    )
 }

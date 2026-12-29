@@ -29,6 +29,9 @@ jobs:
       - run: rustup toolchain install stable --profile minimal --component rustfmt,clippy && rustup default stable
       - uses: Swatinem/rust-cache@v2
       - run: cargo test --workspace --locked
+      - run: cargo build -p rhai-cli --locked
+      - run: node --test tests/lsp/*.test.mjs
+        shell: bash
 
   # Generates definition files with the actual engine.
   definitions:

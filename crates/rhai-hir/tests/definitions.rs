@@ -166,7 +166,7 @@ op ~~>(range=, Plain>) -> bool;
     assert_eq!(signature("void"), "fn () -> ()");
     assert_eq!(
         signature("union"),
-        "fn (a: int | String, b: #{x: int}) -> [int | float]"
+        "fn (a: int | string, b: #{x: int}) -> [int | float]"
     );
     assert_eq!(signature("~~>"), "(range=, Plain>) -> bool");
 }

@@ -1,6 +1,7 @@
 use crate::{
-    utils::{documentation_for, signature_of},
+    utils::{documentation_for, fn_signature, signature_of},
     world::{Document, Workspace, World},
+    IndexMap,
 };
 use itertools::Itertools;
 use lsp_async_stub::{
@@ -14,12 +15,17 @@ use lsp_types::{
 };
 use rhai_common::{environment::Environment, util::Normalize};
 use rhai_hir::{
-    scope::ScopeParent,
+    source::Source,
     symbol::{ReferenceTarget, SymbolKind, VirtualSymbol},
     ty::Type,
-    Hir, Symbol, TypeKind,
+    Hir, Symbol, TypeKind, TypeMatch,
 };
-use rhai_rowan::{query::Query, TextRange};
+use rhai_rowan::{
+    query::Query,
+    syntax::{SyntaxKind, SyntaxNode, SyntaxToken},
+    util::is_valid_ident,
+    TextSize,
+};
 
 #[tracing::instrument(skip_all)]
 pub(crate) async fn completion<E: Environment>(
@@ -54,27 +60,10 @@ pub(crate) async fn completion<E: Environment>(
         return Ok(None);
     }
 
-    if query.is_field_access() {
-        if let Some(sym) = ws.hir.symbol_at(source, offset, true) {
-            let sym_data = &ws.hir[sym];
-            match &sym_data.kind {
-                SymbolKind::Binary(b) => Ok(binary_field_access_completion(b, ws, doc, &query)),
-                _ => {
-                    if let Some(b) = ws.hir[sym_data.parent_scope]
-                        .parent
-                        .as_ref()
-                        .and_then(ScopeParent::as_symbol)
-                        .and_then(|&sym| ws.hir[sym].kind.as_binary())
-                    {
-                        Ok(binary_field_access_completion(b, ws, doc, &query))
-                    } else {
-                        Ok(None)
-                    }
-                }
-            }
-        } else {
-            Ok(None)
-        }
+    if let Some(access) = FieldAccess::at(&syntax, offset) {
+        Ok(Some(CompletionResponse::Array(
+            access.complete(ws, doc, source),
+        )))
     } else if query.is_path() {
         let modules = ws
             .hir
@@ -198,38 +187,199 @@ pub(crate) async fn completion<E: Environment>(
     }
 }
 
-fn binary_field_access_completion<E: Environment>(
-    b: &rhai_hir::symbol::BinarySymbol,
-    ws: &Workspace<E>,
-    doc: &Document,
-    query: &Query,
-) -> std::option::Option<lsp_types::CompletionResponse> {
-    if let Some(lhs_ty) = b.lhs.map(|lhs| ws.hir[lhs].ty) {
-        let lhs_ty_data = &ws.hir[lhs_ty];
+/// `x.` or `x.foo`
+struct FieldAccess {
+    /// The type of `x` is the left side of this expression.
+    binary_expr: Option<SyntaxNode>,
+    /// The name if there is already one before the cursor.
+    ident: Option<SyntaxToken>,
+    /// Whether there is already an argument list.
+    has_args: bool,
+}
 
-        match &lhs_ty_data.kind {
-            TypeKind::Object(o) => Some(CompletionResponse::Array(
-                o.fields
+impl FieldAccess {
+    fn at(root: &SyntaxNode, offset: TextSize) -> Option<Self> {
+        let is_trivia = |t: &SyntaxToken| {
+            matches!(
+                t.kind(),
+                SyntaxKind::WHITESPACE | SyntaxKind::COMMENT_LINE | SyntaxKind::COMMENT_BLOCK
+            )
+        };
+
+        let mut token = root.token_at_offset(offset).left_biased()?;
+        let ident;
+
+        // Keywords can appear while a longer name is typed.
+        if token
+            .text()
+            .starts_with(|c: char| c.is_alphabetic() || c == '_')
+        {
+            ident = Some(token.clone());
+            token = token.prev_token()?;
+        } else {
+            // The cursor is right before the name.
+            ident = token
+                .next_token()
+                .filter(|t| t.kind() == SyntaxKind::IDENT && t.text_range().start() == offset);
+        }
+
+        while is_trivia(&token) {
+            token = token.prev_token()?;
+        }
+
+        if !matches!(
+            token.kind(),
+            SyntaxKind::PUNCT_DOT | SyntaxKind::OP_NULL_ACCESS
+        ) {
+            return None;
+        }
+
+        let next = match &ident {
+            Some(ident) => ident.next_token(),
+            None => root.token_at_offset(offset).right_biased(),
+        };
+
+        let has_args = next.map_or(false, |t| t.kind() == SyntaxKind::PUNCT_PAREN_START);
+
+        Some(Self {
+            binary_expr: token
+                .parent()
+                .filter(|p| p.kind() == SyntaxKind::EXPR_BINARY),
+            ident,
+            has_args,
+        })
+    }
+
+    fn complete<E: Environment>(
+        &self,
+        ws: &Workspace<E>,
+        doc: &Document,
+        source: Source,
+    ) -> Vec<CompletionItem> {
+        let hir = &ws.hir;
+
+        let receiver = self
+            .binary_expr
+            .as_ref()
+            .and_then(|expr| {
+                hir.symbols().find_map(|(_, data)| match &data.kind {
+                    SymbolKind::Binary(b)
+                        if data.source.is(source)
+                            && data.text_range() == Some(expr.text_range()) =>
+                    {
+                        b.lhs
+                    }
+                    _ => None,
+                })
+            })
+            .map_or(hir.builtin_types().unknown, |lhs| hir[lhs].ty);
+
+        let ident_range = self
+            .ident
+            .as_ref()
+            .and_then(|t| doc.mapper.range(t.text_range()))
+            .map(LspExt::into_lsp);
+
+        let mut items = Vec::new();
+
+        if let TypeKind::Object(object) = &hir[receiver].kind {
+            items.extend(
+                object
+                    .fields
                     .iter()
-                    .map(|(name, ty)| {
-                        field_completion(
-                            doc,
-                            &ws.hir,
-                            name,
-                            *ty,
-                            query.ident().map(|t| t.text_range()),
-                        )
-                    })
-                    .collect(),
-            )),
-            _ => {
-                // TODO: handle the rest of the types,
-                // functions with getters and known `this` type.
-                None
+                    .filter(|(name, _)| is_valid_ident(name))
+                    .map(|(name, ty)| CompletionItem {
+                        label: name.clone(),
+                        detail: Some(ty.fmt(hir).to_string()),
+                        kind: Some(CompletionItemKind::FIELD),
+                        sort_text: Some(format!("0{name}")),
+                        ..CompletionItem::default()
+                    }),
+            );
+        }
+
+        items.extend(self.complete_methods(hir, source, receiver));
+
+        for item in &mut items {
+            let new_text = item
+                .insert_text
+                .clone()
+                .unwrap_or_else(|| item.label.clone());
+
+            item.text_edit =
+                ident_range.map(|range| CompletionTextEdit::Edit(TextEdit { range, new_text }));
+        }
+
+        items
+    }
+
+    fn complete_methods(&self, hir: &Hir, source: Source, receiver: Type) -> Vec<CompletionItem> {
+        // Overloads are shown as one item, the first one is the best match.
+        let mut methods = IndexMap::<(&str, bool), Vec<_>>::default();
+
+        for method in hir.methods(source, receiver) {
+            if let SymbolKind::Fn(f) = &hir[method.symbol].kind {
+                methods
+                    .entry((f.name.as_str(), f.getter || f.setter))
+                    .or_default()
+                    .push((method, f));
             }
         }
-    } else {
-        None
+
+        methods
+            .into_iter()
+            .map(|((name, is_property), overloads)| {
+                let (method, f) = overloads
+                    .iter()
+                    .find(|(_, f)| f.getter)
+                    .unwrap_or(&overloads[0]);
+
+                let rank = match method.type_match {
+                    TypeMatch::Exact => 1,
+                    TypeMatch::Any if f.is_def || f.uses_this => 2,
+                    TypeMatch::Unknown => 3,
+                    // It can be called, but it does not use the value.
+                    TypeMatch::Any => 4,
+                };
+
+                let signature = fn_signature(hir, method.symbol, !is_property);
+                let has_params = overloads
+                    .iter()
+                    .any(|(m, _)| !fn_signature(hir, m.symbol, true).params.is_empty());
+
+                let mut detail = signature.label;
+                if !is_property && overloads.len() > 1 {
+                    detail += &format!(" (+{})", overloads.len() - 1);
+                }
+
+                let mut item = CompletionItem {
+                    label: name.to_string(),
+                    detail: Some(detail),
+                    documentation: Some(Documentation::MarkupContent(MarkupContent {
+                        kind: MarkupKind::Markdown,
+                        value: f.docs.clone(),
+                    })),
+                    kind: Some(CompletionItemKind::PROPERTY),
+                    sort_text: Some(format!("{rank}{name}")),
+                    ..CompletionItem::default()
+                };
+
+                if !is_property {
+                    item.kind = Some(CompletionItemKind::METHOD);
+
+                    if !self.has_args {
+                        item.insert_text = Some(if has_params {
+                            format!("{name}($0)")
+                        } else {
+                            format!("{name}()$0")
+                        });
+                        item.insert_text_format = Some(InsertTextFormat::SNIPPET);
+                    }
+                }
+
+                item
+            })
+            .collect()
     }
 }
 
@@ -239,6 +389,8 @@ fn reference_completion(
     symbol: Symbol,
 ) -> Option<(Symbol, CompletionItem)> {
     match &hir[symbol].kind {
+        // These can only be used as `x.foo`.
+        SymbolKind::Fn(f) if !f.is_callable() || f.this_ty.is_some() => None,
         SymbolKind::Fn(f) => Some((
             symbol,
             CompletionItem {
@@ -307,30 +459,6 @@ fn reference_completion(
             },
         )),
         _ => None,
-    }
-}
-
-fn field_completion(
-    doc: &Document,
-    hir: &Hir,
-    name: &str,
-    ty: Type,
-    existing_ident: Option<TextRange>,
-) -> CompletionItem {
-    CompletionItem {
-        label: name.to_string(),
-        detail: Some(format!("{}", ty.fmt(hir))),
-        // TODO: include field docs in types.
-        documentation: None,
-        kind: Some(CompletionItemKind::FIELD),
-        insert_text: Some(name.to_string()),
-        text_edit: existing_ident.map(|range| {
-            CompletionTextEdit::Edit(TextEdit {
-                new_text: name.to_string(),
-                range: doc.mapper.range(range).unwrap().into_lsp(),
-            })
-        }),
-        ..CompletionItem::default()
     }
 }
 

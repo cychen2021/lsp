@@ -12,7 +12,7 @@ pub(crate) async fn publish_all_diagnostics<E: Environment>(context: Context<Wor
     let workspaces = context.workspaces.read().await;
     let document_urls = workspaces
         .iter()
-        .flat_map(|(_, ws)| ws.documents.keys().cloned())
+        .flat_map(|(_, ws)| ws.documents.values().map(|doc| doc.uri.clone()))
         .collect::<Vec<_>>();
     drop(workspaces);
 
@@ -34,9 +34,9 @@ pub(crate) async fn publish_diagnostics<E: Environment>(
     let workspaces = context.workspaces.read().await;
     let ws = workspaces.by_document(&document_url);
 
-    let doc = match ws.documents.get(&document_url) {
-        Some(doc) => doc,
-        None => return,
+    let doc = match ws.document(&document_url) {
+        Ok(doc) => doc,
+        Err(_) => return,
     };
 
     collect_syntax_errors(doc, &mut diags);
@@ -58,9 +58,9 @@ pub(crate) async fn publish_diagnostics<E: Environment>(
     let workspaces = context.workspaces.read().await;
     let ws = workspaces.by_document(&document_url);
 
-    let doc = match ws.documents.get(&document_url) {
-        Some(doc) => doc,
-        None => return,
+    let doc = match ws.document(&document_url) {
+        Ok(doc) => doc,
+        Err(_) => return,
     };
 
     collect_hir_errors(&document_url.clone().normalize(), doc, &ws.hir, &mut diags);
