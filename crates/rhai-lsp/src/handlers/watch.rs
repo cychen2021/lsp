@@ -1,10 +1,10 @@
-use lsp_async_stub::{Context, Params};
-use lsp_types::{DidChangeWatchedFilesParams, FileChangeType};
-use rhai_common::environment::Environment;
 use crate::{
     diagnostics::{clear_diagnostics, publish_all_diagnostics},
     world::World,
 };
+use lsp_async_stub::{Context, Params};
+use lsp_types::{DidChangeWatchedFilesParams, FileChangeType};
+use rhai_common::environment::Environment;
 
 use super::update_document;
 
@@ -53,7 +53,7 @@ pub(crate) async fn watched_file_change<E: Environment>(
             }
             FileChangeType::DELETED => {
                 let ws = workspaces.by_document_mut(&uri);
-                ws.remove_document(&uri) ;
+                ws.remove_document(&uri);
                 clear_diagnostics(context.clone(), uri).await;
             }
             _ => {

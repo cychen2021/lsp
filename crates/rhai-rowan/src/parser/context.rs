@@ -36,6 +36,12 @@ pub struct Context<'src> {
     statement_closed: bool,
     /// We are parsing a switch pattern expression.
     switch_pat_expr: bool,
+    /// We are inside parentheses, brackets, etc., where doc comments
+    /// cannot belong to an item.
+    nested: bool,
+    /// The last parsed expression was a variable or a path (possibly in parentheses),
+    /// only these can be called.
+    callable_expr: bool,
 }
 
 impl<'src> Context<'src> {
@@ -51,6 +57,8 @@ impl<'src> Context<'src> {
 
             statement_closed: true,
             switch_pat_expr: false,
+            nested: false,
+            callable_expr: false,
         }
     }
 
@@ -83,11 +91,23 @@ impl<'src> Context<'src> {
                     self.eat();
                     self.last_token = None;
                 }
-                Some(ERROR) => {
-                    self.eat_error(ParseErrorKind::InvalidInput);
+                Some(COMMENT_BLOCK_DOC | COMMENT_LINE_DOC) if self.nested => {
+                    self.eat();
                     self.last_token = None;
                 }
-                Some(t @ (__AMBIGUOUS_INTEGER_AND_RANGE | __AMBIGUOUS_INTEGER_AND_IDENT)) => {
+                Some(ERROR) => {
+                    self.eat_error(if self.lexer.slice().starts_with(['"', '#']) {
+                        ParseErrorKind::InvalidOrUnclosedString
+                    } else {
+                        ParseErrorKind::InvalidInput
+                    });
+                    self.last_token = None;
+                }
+                Some(
+                    t @ (__AMBIGUOUS_INTEGER_AND_RANGE
+                    | __AMBIGUOUS_INTEGER_AND_IDENT
+                    | __AMBIGUOUS_NOT_AND_IDENT),
+                ) => {
                     self.ambiguous_tokens = Some(AmbiguousTokens::new(
                         t,
                         self.lexer.slice(),
@@ -100,6 +120,63 @@ impl<'src> Context<'src> {
         }
 
         self.current_token
+    }
+
+    /// Same as [`Self::token`], but doc comments before the token are treated as
+    /// regular comments if the token after them satisfies the condition.
+    ///
+    /// Doc comments are only special before items, elsewhere they are allowed anywhere.
+    pub fn token_after_docs(&mut self, cond: impl Fn(SyntaxKind) -> bool) -> Option<SyntaxKind> {
+        if matches!(self.token(), Some(COMMENT_BLOCK_DOC | COMMENT_LINE_DOC))
+            && self.lexer.peek_significant().map_or(false, cond)
+        {
+            while let Some(COMMENT_BLOCK_DOC | COMMENT_LINE_DOC) = self.token() {
+                self.eat();
+                self.last_token = None;
+            }
+        }
+
+        self.token()
+    }
+
+    /// Run the function with the given nesting state, see the field for details.
+    pub(crate) fn with_nested<T>(&mut self, nested: bool, f: impl FnOnce(&mut Self) -> T) -> T {
+        let prev = std::mem::replace(&mut self.nested, nested);
+        let switch_pat_expr = std::mem::take(&mut self.switch_pat_expr);
+        let res = f(self);
+        self.nested = prev;
+        self.switch_pat_expr = switch_pat_expr;
+        res
+    }
+
+    pub(crate) fn callable_expr(&self) -> bool {
+        self.callable_expr
+    }
+
+    pub(crate) fn set_callable_expr(&mut self, v: bool) {
+        self.callable_expr = v;
+    }
+
+    /// Look at the next token without adding whitespace or comments to the tree,
+    /// unlike [`Self::token`].
+    ///
+    /// Ambiguous tokens are not resolved.
+    #[must_use]
+    pub fn peek(&self) -> Option<SyntaxKind> {
+        match self.current_token {
+            None
+            | Some(
+                WHITESPACE | COMMENT_LINE | COMMENT_LINE_DOC | COMMENT_BLOCK | COMMENT_BLOCK_DOC
+                | ERROR,
+            ) => self.lexer.peek_significant(),
+            t => t,
+        }
+    }
+
+    /// Look at the token after the current one without consuming anything.
+    #[must_use]
+    pub fn next_significant_token(&self) -> Option<SyntaxKind> {
+        self.lexer.peek_significant()
     }
 
     /// Get the previously added token.
@@ -219,7 +296,7 @@ impl<'src> Context<'src> {
 
     /// Get the next token from the inner lexer without
     /// any magic such as whitespace or error handling.
-    /// 
+    ///
     /// This token is also not cached, so the existing token
     /// will always be overwritten.
     #[must_use]

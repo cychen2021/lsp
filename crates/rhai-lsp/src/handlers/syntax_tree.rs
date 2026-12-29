@@ -1,9 +1,9 @@
-use lsp_async_stub::{rpc, Context, Params};
-use rhai_common::environment::Environment;
 use crate::{
     lsp_ext::request::{SyntaxTreeParams, SyntaxTreeResult},
     world::World,
 };
+use lsp_async_stub::{rpc, Context, Params};
+use rhai_common::environment::Environment;
 
 pub(crate) async fn syntax_tree<E: Environment>(
     context: Context<World<E>>,

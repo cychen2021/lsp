@@ -220,6 +220,16 @@ impl Query {
     #[must_use]
     #[allow(clippy::missing_panics_doc)]
     pub fn can_complete_op(&self) -> bool {
+        // An operand must follow after operators, e.g. `3 *$$`.
+        if let Some(before) = &self.before {
+            let kind = before.syntax.kind();
+            if before.syntax.parent().map(|e| e.kind()) == Some(EXPR_BINARY)
+                && kind.infix_binding_power().is_some()
+            {
+                return false;
+            }
+        }
+
         // Deal with empty expressions first.
         if let Some(before) = &self.before {
             if before.syntax.parent().map(|e| e.kind()) == Some(EXPR_BLOCK) {

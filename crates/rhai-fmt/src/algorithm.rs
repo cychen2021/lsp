@@ -1,8 +1,9 @@
 #![allow(dead_code)]
 use crate::{ring::RingBuffer, Options};
+use rhai_rowan::TextRange;
 use std::{
     cmp,
-    collections::VecDeque,
+    collections::{HashSet, VecDeque},
     io::{self, Write},
     iter,
 };
@@ -51,6 +52,8 @@ pub const SIZE_INFINITY: isize = 0xffff;
 pub struct Formatter<W: Write> {
     pub(crate) options: Options,
     pub(crate) out: W,
+    /// Statements that must not be formatted.
+    pub(crate) verbatim: HashSet<TextRange>,
     // Number of spaces left on line
     space: isize,
     // Ring-buffer of tokens and calculated sizes
@@ -91,6 +94,7 @@ impl<W: Write> Formatter<W> {
     pub fn new_with_options(out: W, options: Options) -> Self {
         Formatter {
             out,
+            verbatim: HashSet::new(),
             space: options.max_width as _,
             options,
             buf: RingBuffer::new(),

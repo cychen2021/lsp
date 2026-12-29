@@ -10,7 +10,10 @@ use super::{
     Param, ParamList, Stmt, SwitchArm, SwitchArmCondition, Type, TypeObjectField, TypedParam,
 };
 use super::{ExprBlock, ExprIf, T};
-use crate::syntax::{SyntaxElement, SyntaxKind, SyntaxToken};
+use crate::{
+    syntax::{SyntaxElement, SyntaxKind, SyntaxToken},
+    util::str_literal_value,
+};
 
 impl super::Rhai {
     #[must_use]
@@ -78,6 +81,49 @@ impl super::LitStrTemplate {
     }
 }
 
+impl super::ExprFn {
+    /// The type of `this`, e.g. `int.` in `fn int.foo()`.
+    pub fn ty(&self) -> Option<super::ExprFnTy> {
+        self.syntax().children().find_map(super::ExprFnTy::cast)
+    }
+}
+
+impl super::ExprFnTy {
+    /// The token that contains the name, an identifier or a string.
+    #[must_use]
+    pub fn name_token(&self) -> Option<SyntaxToken> {
+        self.syntax()
+            .children_with_tokens()
+            .filter_map(SyntaxElement::into_token)
+            .find(|t| matches!(t.kind(), T!["ident"] | T!["lit_str"]))
+    }
+
+    #[must_use]
+    pub fn name(&self) -> Option<String> {
+        self.name_token().map(|t| str_literal_value(t.text()))
+    }
+}
+
+impl super::ExprDo {
+    /// Whether the loop runs until the condition is `true`.
+    #[must_use]
+    pub fn is_until(&self) -> bool {
+        self.syntax()
+            .children_with_tokens()
+            .any(|c| c.kind() == T!["until"])
+    }
+}
+
+impl super::ExprCall {
+    /// Whether this is a call in the scope of the caller (`foo!()`).
+    #[must_use]
+    pub fn is_caller_scope(&self) -> bool {
+        self.syntax()
+            .children_with_tokens()
+            .any(|c| c.kind() == T!["!"])
+    }
+}
+
 impl super::LitStrTemplateInterpolation {
     pub fn statements(&self) -> impl Iterator<Item = Stmt> {
         self.syntax().children().filter_map(Stmt::cast)
@@ -133,7 +179,33 @@ impl super::ExprBinary {
     pub fn op_token(&self) -> Option<SyntaxToken> {
         self.syntax()
             .children_with_tokens()
-            .find_map(SyntaxElement::into_token)
+            .filter_map(SyntaxElement::into_token)
+            .find(|t| {
+                !matches!(
+                    t.kind(),
+                    SyntaxKind::WHITESPACE | SyntaxKind::COMMENT_BLOCK | SyntaxKind::COMMENT_LINE
+                )
+            })
+    }
+
+    /// The expression before the operator, the start of ranges can be omitted.
+    #[must_use]
+    pub fn lhs(&self) -> Option<Expr> {
+        let op_start = self.op_token()?.text_range().start();
+        self.syntax()
+            .children()
+            .find_map(Expr::cast)
+            .filter(|e| e.syntax().text_range().start() < op_start)
+    }
+
+    /// The expression after the operator, the end of ranges can be omitted.
+    #[must_use]
+    pub fn rhs(&self) -> Option<Expr> {
+        let op_start = self.op_token()?.text_range().start();
+        self.syntax()
+            .children()
+            .filter_map(Expr::cast)
+            .find(|e| e.syntax().text_range().start() > op_start)
     }
 }
 

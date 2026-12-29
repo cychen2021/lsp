@@ -4,6 +4,5 @@ expression: formatted
 ---
 fn test_a() {
   let foo = #{};
-  let val = foo?.bar["baz"] ?? 2;
+  let val = foo?.bar?["baz"] ?? 2;
 }
-

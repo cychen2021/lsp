@@ -33,6 +33,7 @@ Expr =
 | ExprLoop
 | ExprFor
 | ExprWhile
+| ExprDo
 | ExprBreak
 | ExprContinue
 | ExprSwitch
@@ -86,16 +87,16 @@ ExprUnary =
   op:('+' | '-' | '!') Expr
 
 ExprBinary = 
-  lhs:Expr
+  __lhs:Expr
   op:(
     '..' | '..='
   | '||' | '&&'
   | '==' | '!=' | '<=' | '>=' | '<' | '>'
   | '+' | '*' | '**' | '-' | '/' | '%' | '<<' | '>>' | '^' | '|' | '&'
   | '=' | '+=' | '/=' | '*=' | '**=' | '%=' | '>>=' | '<<=' | '-=' | '|=' | '&=' | '^='
-  | '.' | '?.' | '??'
+  | '.' | '?.' | '??' | 'in' | '!in'
   )
-  rhs:Expr
+  __rhs:Expr
 
 ExprParen =
   '(' Expr ')'
@@ -112,8 +113,9 @@ ExprObject =
 ObjectField =
   property:('ident' | 'lit_str') ':' Expr
 
+// The `!` means that the function is called in the scope of the caller.
 ExprCall =
-  Expr ArgList
+  Expr '!'? ArgList
 
 ArgList =
   '(' args:(Expr (',' Expr)* ','?)? ')'
@@ -143,6 +145,10 @@ ExprWhile =
   'while' Expr
   loop_body:ExprBlock
 
+ExprDo =
+  'do' loop_body:ExprBlock
+  ('while' | 'until') Expr
+
 ExprBreak =
   'break' Expr?
 
@@ -168,7 +174,11 @@ ExprReturn =
   'return' Expr?
 
 ExprFn =
-  'private'? 'fn' 'ident' ParamList body:ExprBlock
+  'private'? 'fn' ty:ExprFnTy? 'ident' ParamList body:ExprBlock
+
+// The type of `this` in functions such as `fn int.foo()` or `fn "Type".foo()`.
+ExprFnTy =
+  ('ident' | 'lit_str') '.'
 
 ExprImport =
   'import' Expr ('as' 'ident')?

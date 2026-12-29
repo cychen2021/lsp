@@ -58,7 +58,13 @@ If all the tools are available from the [Requirements](#requirements), it can be
 
 Run all tests with `cargo test`.
 
-[Parser tests](crates/rhai-rowan/tests) are based on scripts found in [`testdata`](testdata), and also in the upstream [rhai submodule](rhai/scripts).
+[Parser tests](crates/rhai-rowan/tests) are based on scripts found in [`testdata`](testdata).
+
+The [differential tests](crates/rhai-rowan/tests/differential.rs) run the same scripts through `Engine::compile` and our parser, and fail if one accepts something that the other rejects. Set `DIFFERENTIAL_SEED` and `DIFFERENTIAL_ITERATIONS` to look for new differences with mutated scripts:
+
+```sh
+DIFFERENTIAL_SEED=1234 DIFFERENTIAL_ITERATIONS=1000000 cargo test --release -p rhai-rowan --test differential
+```
 
 ## Benchmarks
 

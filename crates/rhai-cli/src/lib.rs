@@ -20,7 +20,7 @@ use figment::{providers::Serialized, Figment};
 use itertools::Itertools;
 use rhai_common::{config::Config, environment::Environment, util::Normalize};
 use rhai_hir::Hir;
-use rhai_rowan::{TextRange, util::is_rhai_def, Parser};
+use rhai_rowan::{util::is_rhai_def, Parser, TextRange};
 use tokio::io::AsyncWriteExt;
 use url::Url;
 

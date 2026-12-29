@@ -731,17 +731,24 @@ impl Hir {
                 scope.add_symbol(self, symbol, false);
                 Some(symbol)
             }
-            Expr::While(expr) => {
+            Expr::While(_) | Expr::Do(_) => {
+                let syntax = expr.syntax();
+                let (body, condition) = match expr {
+                    Expr::While(expr) => (expr.loop_body(), expr.expr()),
+                    Expr::Do(expr) => (expr.loop_body(), expr.expr()),
+                    _ => unreachable!(),
+                };
+
                 let while_scope = self.add_scope(ScopeData {
                     source: SourceInfo {
                         source: Some(source),
-                        text_range: expr.loop_body().map(|body| body.syntax().text_range()),
+                        text_range: body.as_ref().map(|body| body.syntax().text_range()),
                         selection_text_range: None,
                     },
                     ..ScopeData::default()
                 });
 
-                if let Some(body) = expr.loop_body() {
+                if let Some(body) = body {
                     self.add_statements(source, while_scope, false, body.statements());
                 }
 
@@ -750,13 +757,12 @@ impl Hir {
                     parent_scope: Scope::default(),
                     source: SourceInfo {
                         source: Some(source),
-                        text_range: expr.syntax().text_range().into(),
+                        text_range: syntax.text_range().into(),
                         selection_text_range: None,
                     },
                     kind: SymbolKind::While(WhileSymbol {
                         scope: while_scope,
-                        condition: expr
-                            .expr()
+                        condition: condition
                             .and_then(|expr| self.add_expression(source, scope, false, expr)),
                     }),
                     ty: self.builtin_types.unknown,
@@ -817,7 +823,7 @@ impl Hir {
                         arm_list
                             .arms()
                             .map(|arm| {
-                                let condition = None;
+                                let mut condition = None;
                                 let mut left = None;
                                 let mut right = None;
 
@@ -840,7 +846,7 @@ impl Hir {
                                 }
 
                                 if let Some(expr) = arm.condition().and_then(|c| c.expr()) {
-                                    left = self.add_expression(source, scope, false, expr);
+                                    condition = self.add_expression(source, scope, false, expr);
                                 }
 
                                 if let Some(expr) = arm.pattern_expr() {

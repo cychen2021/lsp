@@ -101,7 +101,7 @@ pub enum SyntaxKind {
 
     #[token("goto")]
     KW_GOTO,
-    #[token("exit")]
+    // `exit` is a regular function name, never lexed as a keyword.
     KW_EXIT,
 
     #[token("match")]
@@ -148,6 +148,10 @@ pub enum SyntaxKind {
     KW_VOID,
     #[token("null")]
     KW_NULL,
+    #[token("is")]
+    KW_IS,
+    #[token("shared")]
+    KW_SHARED,
     #[token("nil")]
     KW_NIL,
     // endregion
@@ -271,25 +275,45 @@ pub enum SyntaxKind {
     OP_NULL_OR,
     #[token("!")]
     OP_NOT,
+    #[token("!in")]
+    OP_NOT_IN,
+
+    /// Symbols that Rhai reserves, they are never valid in scripts.
+    ///
+    /// Without these e.g. `a <- b` would be parsed as `a < -b`.
+    #[token("===")]
+    #[token("!==")]
+    #[token("<-")]
+    #[token(":=")]
+    #[token(":;")]
+    #[token("::<")]
+    #[token("<|")]
+    #[token("|>")]
+    #[token("++")]
+    #[token("--")]
+    #[token("!.")]
+    #[token("(*")]
+    #[token("*)")]
+    RESERVED_SYMBOL,
     // endregion
 
     // region: Literals
     #[regex(r"[0-9][0-9_]*", priority = 3)]
-    #[regex(r"0x[0-9A-Fa-f_]+")]
-    #[regex(r"0o[0-7_]+")]
-    #[regex(r"0b[01_]+")]
+    #[regex(r"0[xX][0-9A-Fa-f_]+")]
+    #[regex(r"0[oO][0-7_]+")]
+    #[regex(r"0[bB][01_]+")]
     LIT_INT,
 
-    #[regex(
-        r"([0-9][0-9_]*\.([0-9][0-9]*)(e([+-][0-9_]+|[0-9][0-9_]*))?)|([0-9][0-9_]*(\.([0-9][0-9]*)?))",
-        priority = 2
-    )]
+    #[regex(r"[0-9][0-9_]*\.[0-9][0-9_]*([eE][+-]?[0-9][0-9_]*)?", priority = 2)]
+    #[regex(r"[0-9][0-9_]*[eE][+-]?[0-9][0-9_]*", priority = 2)]
+    #[regex(r"[0-9][0-9_]*\.", priority = 2)]
     LIT_FLOAT,
 
     #[regex("true|false")]
     LIT_BOOL,
 
     #[token(r#"""#, lex_str)]
+    #[regex(r##"#+""##, lex_raw_str)]
     LIT_STR,
 
     #[token("${")]
@@ -314,7 +338,9 @@ pub enum SyntaxKind {
     COMMENT_LINE_DOC,
 
     // /******... is not a block comment
+    // and neither is /**/
     #[regex(r"/\*|/\*\*\*", lex_multi_line_comment)]
+    #[token("/**/")]
     COMMENT_BLOCK,
 
     #[token("/**", lex_multi_line_comment)]
@@ -342,6 +368,13 @@ pub enum SyntaxKind {
     /// with [`AmbiguousTokens`].
     #[regex(r#"[0-9][0-9_]*\._*[A-Za-z][0-9A-Za-z_]*"#)]
     __AMBIGUOUS_INTEGER_AND_IDENT,
+
+    /// `!in` is an operator, but `!index` is a negated identifier.
+    ///
+    /// If this token is encountered it must be further processed
+    /// with [`AmbiguousTokens`].
+    #[regex(r#"!in[0-9A-Za-z_]+"#)]
+    __AMBIGUOUS_NOT_AND_IDENT,
 
     // endregion
 
@@ -376,6 +409,7 @@ pub enum SyntaxKind {
     EXPR_LOOP,
     EXPR_FOR,
     EXPR_WHILE,
+    EXPR_DO,
     EXPR_BREAK,
     EXPR_CONTINUE,
     EXPR_SWITCH,
@@ -397,6 +431,7 @@ pub enum SyntaxKind {
     SWITCH_ARM_LIST,
     SWITCH_ARM,
     SWITCH_ARM_CONDITION,
+    EXPR_FN_TY,
     EXPORT_TARGET,
     EXPORT_IDENT,
     PAT_TUPLE,
@@ -440,6 +475,77 @@ impl SyntaxKind {
     #[must_use]
     pub fn is_reserved_keyword(&self) -> bool {
         self >= &SyntaxKind::KW_VAR && self <= &SyntaxKind::KW_NIL
+    }
+
+    /// Whether the syntax kind is an assignment operator (`=`, `+=`, etc.).
+    #[must_use]
+    pub fn is_assignment_op(&self) -> bool {
+        self >= &SyntaxKind::OP_ASSIGN && self <= &SyntaxKind::OP_XOR_ASSIGN
+    }
+
+    /// The source text of the token, if it is always the same.
+    ///
+    /// Only the tokens that appear in error messages are covered.
+    #[must_use]
+    #[allow(clippy::match_same_arms)]
+    pub fn token_text(&self) -> Option<&'static str> {
+        use SyntaxKind::*;
+        Some(match self {
+            PUNCT_COMMA => ",",
+            PUNCT_SEMI => ";",
+            PUNCT_COLON => ":",
+            PUNCT_COLON2 => "::",
+            PUNCT_DOT => ".",
+            PUNCT_UNDERSCORE => "_",
+            PUNCT_ARROW_FAT => "=>",
+            PUNCT_ARROW_THIN => "->",
+            PUNCT_PAREN_START => "(",
+            PUNCT_PAREN_END => ")",
+            PUNCT_BRACKET_START => "[",
+            PUNCT_BRACKET_END => "]",
+            PUNCT_BRACE_START => "{",
+            PUNCT_BRACE_END => "}",
+            PUNCT_MAP_START => "#{",
+            PUNCT_QUESTION_MARK => "?",
+            INTERPOLATION_START => "${",
+            OP_ASSIGN => "=",
+            OP_BIT_OR => "|",
+            OP_LT => "<",
+            OP_GT => ">",
+            OP_SPREAD => "...",
+            KW_LET => "let",
+            KW_CONST => "const",
+            KW_FN => "fn",
+            KW_IF => "if",
+            KW_ELSE => "else",
+            KW_IN => "in",
+            KW_DO => "do",
+            KW_WHILE => "while",
+            KW_UNTIL => "until",
+            KW_CATCH => "catch",
+            KW_AS => "as",
+            KW_MODULE => "module",
+            KW_IMPORT => "import",
+            _ => return None,
+        })
+    }
+
+    /// A human-readable description of the token for error messages.
+    #[must_use]
+    pub fn describe(&self) -> String {
+        if let Some(text) = self.token_text() {
+            return format!("`{text}`");
+        }
+
+        match self {
+            SyntaxKind::IDENT => "an identifier".into(),
+            SyntaxKind::LIT_INT => "an integer".into(),
+            SyntaxKind::LIT_FLOAT => "a float".into(),
+            SyntaxKind::LIT_BOOL => "a boolean".into(),
+            SyntaxKind::LIT_STR => "a string".into(),
+            SyntaxKind::LIT_CHAR => "a character".into(),
+            kind => format!("{kind:?}"),
+        }
     }
 
     /// Whether the syntax kind belongs in a definition file.
@@ -500,6 +606,22 @@ impl<'source> Lexer<'source> {
         self.peeked.unwrap()
     }
 
+    /// Look at the next valid token that is not a comment or whitespace
+    /// without consuming anything.
+    pub(crate) fn peek_significant(&self) -> Option<SyntaxKind> {
+        self.lexer.clone().find(|t| {
+            !matches!(
+                t,
+                SyntaxKind::WHITESPACE
+                    | SyntaxKind::COMMENT_LINE
+                    | SyntaxKind::COMMENT_LINE_DOC
+                    | SyntaxKind::COMMENT_BLOCK
+                    | SyntaxKind::COMMENT_BLOCK_DOC
+                    | SyntaxKind::ERROR
+            )
+        })
+    }
+
     pub(crate) fn span(&self) -> Range<usize> {
         self.lexer.span()
     }
@@ -527,27 +649,54 @@ impl<'source> Iterator for Lexer<'source> {
     }
 }
 
+/// Lex the rest of a `"string"` after the opening quote.
+///
+/// Strings cannot contain new lines unless they are escaped with `\`, in that case
+/// the token ends before the new line so that an unclosed string
+/// does not affect the rest of the file.
 fn lex_str(lex: &mut LogosLexer<SyntaxKind>) -> Option<()> {
-    let mut escaped = false;
-    let mut last_char = 0_u8;
+    let bytes = lex.remainder().as_bytes();
+    let mut i = 0;
 
-    for (i, b) in lex.remainder().bytes().enumerate() {
-        if !escaped && last_char == b'"' {
-            if b != b'"' {
-                lex.bump(i);
+    while let Some(b) = bytes.get(i) {
+        match b {
+            b'\\' => {
+                // Line continuations can also be CRLF.
+                if bytes[i + 1..].starts_with(b"\r\n") {
+                    i += 1;
+                }
+                // Skip the entire next character, it might be longer than a byte.
+                i += 2;
+                while bytes.get(i).map_or(false, |b| (0x80..0xC0).contains(b)) {
+                    i += 1;
+                }
+            }
+            // Two quotes are an escaped quote.
+            b'"' if bytes.get(i + 1) == Some(&b'"') => i += 2,
+            b'"' => {
+                lex.bump(i + 1);
                 return Some(());
             }
-            last_char = 0_u8;
-        } else {
-            escaped = b == b'\\';
-            last_char = b;
+            b'\n' => break,
+            _ => i += 1,
         }
     }
 
-    if last_char == b'"' {
-        lex.bump(lex.remainder().bytes().len());
+    lex.bump(i.min(bytes.len()));
+    None
+}
+
+/// Lex the rest of a raw string (`#"foo"#`) after the opening quote.
+fn lex_raw_str(lex: &mut LogosLexer<SyntaxKind>) -> Option<()> {
+    let hash_count = lex.slice().len() - 1;
+    let terminator = format!("\"{}", "#".repeat(hash_count));
+
+    if let Some(end) = lex.remainder().find(&terminator) {
+        lex.bump(end + terminator.len());
         Some(())
     } else {
+        // Everything belongs to the unclosed string.
+        lex.bump(lex.remainder().len());
         None
     }
 }
@@ -556,32 +705,26 @@ fn lex_str(lex: &mut LogosLexer<SyntaxKind>) -> Option<()> {
 // to avoid yet another insane regex.
 #[allow(clippy::unnecessary_wraps)]
 fn lex_multi_line_comment(lex: &mut LogosLexer<SyntaxKind>) -> Option<()> {
-    let mut start = 1;
-    let mut to_bump = 0;
+    let bytes = lex.remainder().as_bytes();
+    let mut level = 1;
+    let mut i = 0;
 
-    let mut last_char = 0_u8;
-
-    for c in lex.remainder().bytes() {
-        to_bump += 1;
-
-        match (last_char, c) {
-            (b'/', b'*') => {
-                start += 1;
+    // Unclosed comments last until the end of the file, just like in Rhai.
+    while level > 0 && i < bytes.len() {
+        match (bytes[i], bytes.get(i + 1)) {
+            (b'/', Some(b'*')) => {
+                level += 1;
+                i += 2;
             }
-            (b'*', b'/') => {
-                start -= 1;
+            (b'*', Some(b'/')) => {
+                level -= 1;
+                i += 2;
             }
-            _ => {}
-        }
-
-        last_char = c;
-
-        if start == 0 {
-            break;
+            _ => i += 1,
         }
     }
 
-    lex.bump(to_bump);
+    lex.bump(i);
 
     Some(())
 }
@@ -653,6 +796,19 @@ impl<'lexer> AmbiguousTokens<'lexer> {
                     },
                 }
             }
+            #[allow(clippy::range_plus_one)]
+            SyntaxKind::__AMBIGUOUS_NOT_AND_IDENT => Self {
+                last_slice: None,
+                last_span: None,
+                token: AmbiguousToken::NotAndIdent {
+                    not: Some((
+                        SyntaxKind::OP_NOT,
+                        &slice[..1],
+                        span.start..(span.start + 1),
+                    )),
+                    ident: Some((SyntaxKind::IDENT, &slice[1..], (span.start + 1)..span.end)),
+                },
+            },
             _ => unreachable!("unambiguous token passed"),
         }
     }
@@ -707,6 +863,12 @@ impl Iterator for AmbiguousTokens<'_> {
                     None
                 }
             }
+            AmbiguousToken::NotAndIdent { not, ident } => {
+                let (token, slice, span) = not.take().or_else(|| ident.take())?;
+                self.last_slice = Some(slice);
+                self.last_span = Some(span);
+                Some(token)
+            }
         }
     }
 }
@@ -720,6 +882,10 @@ enum AmbiguousToken<'lexer> {
     IntegerAndIdent {
         integer: Option<(SyntaxKind, &'lexer str, Range<usize>)>,
         dot: Option<(SyntaxKind, &'lexer str, Range<usize>)>,
+        ident: Option<(SyntaxKind, &'lexer str, Range<usize>)>,
+    },
+    NotAndIdent {
+        not: Option<(SyntaxKind, &'lexer str, Range<usize>)>,
         ident: Option<(SyntaxKind, &'lexer str, Range<usize>)>,
     },
 }

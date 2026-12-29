@@ -52,6 +52,7 @@ pub(crate) fn token_name(token: &str) -> &'static str {
         "??" => "OP_NULL_OR",
         "?." => "OP_NULL_ACCESS",
         "!" => "OP_NOT",
+        "!in" => "OP_NOT_IN",
         ".." => "OP_RANGE",
         "..=" => "OP_RANGE_INCLUSIVE",
         "..." => "OP_SPREAD",

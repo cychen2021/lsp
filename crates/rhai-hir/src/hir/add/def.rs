@@ -37,8 +37,9 @@ impl Hir {
                 .strip_suffix('"')
                 .unwrap_or(lit_str);
 
-            let import_url =
-                self.module_resolver.resolve_url(&self[source].url, &unescape(lit_str, '"').0);
+            let import_url = self
+                .module_resolver
+                .resolve_url(&self[source].url, &unescape(lit_str, '"').0);
 
             match import_url {
                 Ok(url) => ModuleKind::Url(url),
