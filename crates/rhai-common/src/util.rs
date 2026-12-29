@@ -1,10 +1,11 @@
 use globset::{Glob, GlobSetBuilder};
+use percent_encoding::percent_decode_str;
 use std::{
+    borrow::Cow,
     mem,
-    path::{Path, PathBuf}, borrow::Cow,
+    path::{Path, PathBuf},
 };
 use url::Url;
-use percent_encoding::percent_decode_str;
 
 #[derive(Debug, Clone)]
 pub struct GlobRule {

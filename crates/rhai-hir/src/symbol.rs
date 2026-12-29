@@ -1066,7 +1066,7 @@ pub struct VirtualModuleSymbol {
 }
 
 /// A symbol that points to some other symbol under an alias.
-/// 
+///
 /// Has the same semantics as [`VirtualModuleSymbol`].
 #[derive(Debug, Clone)]
 pub struct VirtualAliasSymbol {

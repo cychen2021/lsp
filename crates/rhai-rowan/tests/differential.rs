@@ -72,7 +72,9 @@ fn rhai_scripts() {
             assert_eq!(compare(&engine, &src), None);
             continue;
         }
-        engine.compile(&src).unwrap_or_else(|e| panic!("{path}: {e}"));
+        engine
+            .compile(&src)
+            .unwrap_or_else(|e| panic!("{path}: {e}"));
         let parse = Parser::new(&src).parse_script();
         assert!(parse.errors.is_empty(), "{path}: {:#?}", parse.errors);
     }
@@ -143,14 +145,14 @@ fn whitespace_cases() {
 /// Set `DIFFERENTIAL_SEED` and `DIFFERENTIAL_ITERATIONS` to look for new differences.
 #[test]
 fn mutated_scripts() {
-    const EXTRA_TOKENS: &str = "do until while !in in .. ..= ?. ?? ?[ ! #\"a\"# ##\"a\"## `a${b}c` \
+    const EXTRA_TOKENS: &str =
+        "do until while !in in .. ..= ?. ?? ?[ ! #\"a\"# ##\"a\"## `a${b}c` \
         `a` break return throw continue switch _ => | || fn private int \"T\" this print call \
         type_of const let export import as try catch () 1.5 1e3 1. 0x1F 'c' \"s\" true { } ( ) [ ] \
         #{ , ; : :: = += - + * ** < > && exit is default if else for loop <- ++ -- === |> ~ @ ?";
 
-    let env = |name: &str, default: u64| {
-        std::env::var(name).map_or(default, |v| v.parse().unwrap())
-    };
+    let env =
+        |name: &str, default: u64| std::env::var(name).map_or(default, |v| v.parse().unwrap());
 
     // Xorshift, we need no better randomness than this.
     let mut state = env("DIFFERENTIAL_SEED", 0x2545_F491_4F6C_DD1D);

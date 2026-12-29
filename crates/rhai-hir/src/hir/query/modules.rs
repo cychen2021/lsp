@@ -70,8 +70,9 @@ impl Hir {
                 if let Some(import_path) = import.import_path(self) {
                     let m = self.module_by_symbol(symbol).unwrap();
 
-                    if let Ok(module_url) = 
-                        self.module_resolver.resolve_url_from_module(self, m, import_path)
+                    if let Ok(module_url) =
+                        self.module_resolver
+                            .resolve_url_from_module(self, m, import_path)
                     {
                         if !self
                             .modules

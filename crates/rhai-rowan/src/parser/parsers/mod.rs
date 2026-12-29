@@ -532,10 +532,7 @@ fn parse_expr_bp(ctx: &mut Context, min_bp: u8, position: ExprPosition) {
                 Some(T!["]"] | T![")"] | T!["}"] | T![","] | T![";"] | T!["=>"]),
             ) => {}
             // These statements are allowed here as an exception.
-            (
-                T!["??"],
-                Some(T!["break"] | T!["continue"] | T!["return"] | T!["throw"]),
-            ) => {
+            (T!["??"], Some(T!["break"] | T!["continue"] | T!["return"] | T!["throw"])) => {
                 parse_stmt_expr(ctx);
             }
             (T!["."] | T!["?."], _) => parse_expr_bp(ctx, r_bp, ExprPosition::Property),

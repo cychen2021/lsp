@@ -296,7 +296,7 @@ impl<'src> Context<'src> {
 
     /// Get the next token from the inner lexer without
     /// any magic such as whitespace or error handling.
-    /// 
+    ///
     /// This token is also not cached, so the existing token
     /// will always be overwritten.
     #[must_use]

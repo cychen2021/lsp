@@ -85,7 +85,7 @@ pub trait ModuleResolver: Send + Sync {
 
     /// Same as `resolve_url`, but this function is called instead if
     /// the import statement is in a module.
-    /// 
+    ///
     /// # Errors
     ///
     /// This function should only report errors if the import

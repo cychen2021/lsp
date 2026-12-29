@@ -91,7 +91,10 @@ fn format_preserves_scripts() {
         }
         let again = rhai_fmt::format_source(&formatted, Default::default());
         if again != formatted {
-            failures.push(format!("not idempotent: {name}\n--->\n{}", diff(&formatted, &again)));
+            failures.push(format!(
+                "not idempotent: {name}\n--->\n{}",
+                diff(&formatted, &again)
+            ));
         }
     }
 

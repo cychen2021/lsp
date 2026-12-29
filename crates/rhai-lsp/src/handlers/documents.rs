@@ -1,13 +1,13 @@
+use crate::{
+    diagnostics::{publish_all_diagnostics, publish_diagnostics},
+    world::World,
+};
 use lsp_async_stub::{Context, Params};
 use lsp_types::{
     DidChangeTextDocumentParams, DidCloseTextDocumentParams, DidOpenTextDocumentParams,
     DidSaveTextDocumentParams, Url,
 };
 use rhai_common::environment::Environment;
-use crate::{
-    diagnostics::{publish_all_diagnostics, publish_diagnostics},
-    world::World,
-};
 
 #[tracing::instrument(skip_all)]
 pub(crate) async fn document_open<E: Environment>(

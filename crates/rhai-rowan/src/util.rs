@@ -251,9 +251,7 @@ pub fn unescape(s: &str, termination_char: char) -> (String, Vec<EscapeError>) {
             // Unknown escape sequence
             _ if !escape.is_empty() => {
                 escape.push(ch);
-                let start = position
-                    .checked_sub(TextSize::from(1))
-                    .unwrap_or_default();
+                let start = position.checked_sub(TextSize::from(1)).unwrap_or_default();
                 errors.push(EscapeError::MalformedEscapeSequence(
                     escape.clone(),
                     TextRange::new(start, start + TextSize::from(escape.len() as u32)),

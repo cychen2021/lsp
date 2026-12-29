@@ -1,11 +1,11 @@
-use rhai_common::environment::Environment;
-use crate::{world::World};
+use crate::world::World;
 use anyhow::Context as AnyhowContext;
 use lsp_async_stub::{Context, Params, RequestWriter};
 use lsp_types::{
     request::WorkspaceConfiguration, ConfigurationItem, ConfigurationParams,
     DidChangeConfigurationParams,
 };
+use rhai_common::environment::Environment;
 use std::iter::once;
 
 #[tracing::instrument(skip_all)]

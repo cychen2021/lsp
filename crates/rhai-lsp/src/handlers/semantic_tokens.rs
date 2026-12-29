@@ -32,7 +32,10 @@ pub(crate) async fn semantic_tokens<E: Environment>(
         return Ok(None);
     }
 
-    let source = match ws.hir.source_by_url(&p.text_document.uri.clone().normalize()) {
+    let source = match ws
+        .hir
+        .source_by_url(&p.text_document.uri.clone().normalize())
+    {
         Some(s) => s,
         None => return Ok(None),
     };
@@ -64,7 +67,7 @@ pub(crate) async fn semantic_tokens<E: Environment>(
                     if let Some(ty) = token_for_ty(&ws.hir, ws.hir[target_symbol].ty) {
                         Some((ws.hir[symbol].selection_range()?, ty, vec![]))
                     } else if let Some(d) = ws.hir[target_symbol].kind.as_decl() {
-                        if  d.is_const {
+                        if d.is_const {
                             Some((
                                 ws.hir[symbol].selection_range()?,
                                 TokenType::Variable,

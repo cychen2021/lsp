@@ -2,8 +2,8 @@ use crate::environment::WasmEnvironment;
 use futures::Sink;
 use js_sys::Function;
 use lsp_async_stub::{rpc, Server};
-use std::{io, sync::Arc};
 use rhai_lsp::WorldState;
+use std::{io, sync::Arc};
 use wasm_bindgen::prelude::*;
 use wasm_bindgen_futures::spawn_local;
 

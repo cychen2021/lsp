@@ -352,10 +352,7 @@ impl Validator<'_> {
         });
         let param_count = func.param_list().map_or(0, |p| p.params().count());
 
-        if !self
-            .functions
-            .insert((ty, name.text().into(), param_count))
-        {
+        if !self.functions.insert((ty, name.text().into(), param_count)) {
             self.error(
                 name.text_range(),
                 format!(
@@ -500,10 +497,9 @@ impl Validator<'_> {
             for case in switch_cases(&pattern) {
                 match SwitchCase::of(&case) {
                     Some(SwitchCase::Range { empty }) => has_range |= !empty,
-                    Some(SwitchCase::Number) if had_range || has_range => self.error(
-                        case.text_range(),
-                        "numeric cases cannot follow ranges",
-                    ),
+                    Some(SwitchCase::Number) if had_range || has_range => {
+                        self.error(case.text_range(), "numeric cases cannot follow ranges")
+                    }
                     Some(_) => {}
                     None => self.error(case.text_range(), "expected a literal"),
                 }
@@ -747,9 +743,7 @@ impl LiteralKind {
                     _ => Self::Other,
                 }
             }
-            EXPR_BINARY
-                if tokens(&expr).any(|t| matches!(t.kind(), T!["&&"] | T!["||"])) =>
-            {
+            EXPR_BINARY if tokens(&expr).any(|t| matches!(t.kind(), T!["&&"] | T!["||"])) => {
                 Self::Logical
             }
             _ => Self::Other,
@@ -777,12 +771,10 @@ impl SwitchCase {
                 }
                 Self::Other
             }
-            LiteralKind::Array => {
-                unwrap_expr(expr)?
-                    .children()
-                    .all(|c| is_constant(&c))
-                    .then_some(Self::Other)?
-            }
+            LiteralKind::Array => unwrap_expr(expr)?
+                .children()
+                .all(|c| is_constant(&c))
+                .then_some(Self::Other)?,
             LiteralKind::Object => unwrap_expr(expr)?
                 .children()
                 .flat_map(|field| field.children())
@@ -809,8 +801,7 @@ impl SwitchCase {
                 }
 
                 let op = tokens(&expr).find(|t| matches!(t.kind(), T![".."] | T!["..="]))?;
-                let is_start =
-                    |c: &SyntaxNode| c.text_range().end() <= op.text_range().start();
+                let is_start = |c: &SyntaxNode| c.text_range().end() <= op.text_range().start();
 
                 let start = match expr.children().find(is_start) {
                     Some(c) => int_value(&c)?,

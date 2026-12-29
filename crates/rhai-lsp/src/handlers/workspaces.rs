@@ -1,7 +1,5 @@
 use super::update_configuration;
-use crate::{
-    world::{Workspace, World},
-};
+use crate::world::{Workspace, World};
 use lsp_async_stub::{Context, Params};
 use lsp_types::DidChangeWorkspaceFoldersParams;
 use rhai_common::environment::Environment;

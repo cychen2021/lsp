@@ -1,5 +1,5 @@
-use rhai_common::environment::Environment;
 use lsp_async_stub::{rpc, util::LspExt, Context, Params};
+use rhai_common::environment::Environment;
 
 use crate::{
     lsp_ext::request::{ConvertOffsetsParams, ConvertOffsetsResult},
