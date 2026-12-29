@@ -1,6 +1,6 @@
 use crate::{
     utils::targets_of,
-    world::{Workspace, World},
+    world::{Document, Workspace, World},
 };
 use lsp_async_stub::{rpc, util::LspExt, Context, Params};
 use lsp_types::{Location, ReferenceParams};
@@ -40,10 +40,20 @@ pub(crate) async fn references<E: Environment>(
         None => return Ok(None),
     };
 
+    let can_open_standard = context.init_config.load().standard_definitions;
     let mut locations = Vec::new();
 
     for target in targets_of(&ws.hir, symbol) {
-        collect_references(ws, target, p.context.include_declaration, &mut locations);
+        let is_standard = ws.hir[target]
+            .source
+            .source
+            .and_then(|s| ws.document(&ws.hir[s].url).ok())
+            .map_or(false, Document::is_standard);
+
+        let include_declaration =
+            p.context.include_declaration && (can_open_standard || !is_standard);
+
+        collect_references(ws, target, include_declaration, &mut locations);
     }
 
     Ok(Some(locations))

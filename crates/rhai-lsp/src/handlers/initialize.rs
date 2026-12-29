@@ -115,6 +115,7 @@ pub async fn initialized<E: Environment>(
 
     for (ws_url, ws) in workspaces.iter_mut() {
         if ws_url == &*DEFAULT_WORKSPACE_URL {
+            ws.resolve();
             continue;
         }
 

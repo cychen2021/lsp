@@ -9,6 +9,10 @@ pub struct InitConfig {
     pub cache_path: Option<PathBuf>,
     #[serde(default = "default_configuration_section")]
     pub configuration_section: String,
+    /// The client can open files with the scheme `rhai-standard`,
+    /// it has to request the content with `rhai/standardDefinitions`.
+    #[serde(default)]
+    pub standard_definitions: bool,
 }
 
 impl Default for InitConfig {
@@ -16,6 +20,7 @@ impl Default for InitConfig {
         Self {
             cache_path: Default::default(),
             configuration_section: default_configuration_section(),
+            standard_definitions: false,
         }
     }
 }
@@ -24,11 +29,23 @@ fn default_configuration_section() -> String {
     String::from("rhai")
 }
 
-#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct LspConfig {
+    /// Use the definitions of the standard library that are part of the server.
+    pub standard_library: bool,
     pub syntax: SyntaxConfig,
     pub debug: DebugConfig,
+}
+
+impl Default for LspConfig {
+    fn default() -> Self {
+        Self {
+            standard_library: true,
+            syntax: SyntaxConfig::default(),
+            debug: DebugConfig::default(),
+        }
+    }
 }
 
 impl LspConfig {

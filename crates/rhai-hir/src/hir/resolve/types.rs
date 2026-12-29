@@ -2,7 +2,7 @@ use super::functions::Resolved;
 use crate::{
     eval::Value,
     scope::ScopeParent,
-    source::SourceInfo,
+    source::{Source, SourceInfo},
     symbol::{BinaryOpKind, BinarySymbol, ReferenceTarget, SymbolKind},
     ty::{Array, Function, Object, Type, TypeData},
     HashMap, HashSet, Hir, IndexMap, IndexSet, Scope, Symbol, TypeKind,
@@ -26,6 +26,12 @@ pub(super) struct TypeResolver {
     callees: HashSet<Symbol>,
     /// Variables of `for` loops.
     loop_variables: HashMap<Symbol, (Option<Symbol>, usize)>,
+    /// Closures that are arguments: the call, and the index of the argument.
+    closure_args: HashMap<Symbol, (Symbol, usize)>,
+    /// Parameters of these closures: the closure, and the index of the parameter.
+    closure_params: HashMap<Symbol, (Symbol, usize)>,
+    /// Files with imports.
+    importing: HashSet<Source>,
 }
 
 impl Hir {
@@ -71,7 +77,20 @@ impl Hir {
                         resolver.results.entry(l).or_default().push(b.expr);
                     }
                 }
-                SymbolKind::Call(call) => resolver.callees.extend(call.lhs),
+                SymbolKind::Import(_) => resolver.importing.extend(data.source.source),
+                SymbolKind::Call(call) => {
+                    resolver.callees.extend(call.lhs);
+
+                    for (i, &arg) in call.arguments.iter().enumerate() {
+                        if let SymbolKind::Closure(closure) = &self[arg].kind {
+                            resolver.closure_args.insert(arg, (symbol, i));
+
+                            for (i, param) in self.scope_params(closure.scope).enumerate() {
+                                resolver.closure_params.insert(param, (arg, i));
+                            }
+                        }
+                    }
+                }
                 SymbolKind::For(f) => {
                     let variables = self[f.scope]
                         .symbols
@@ -320,11 +339,13 @@ impl Hir {
                     self.resolve_type_for_symbol(resolver, target)
                 }
                 Some(ReferenceTarget::Module(_)) => types.module,
-                None if r.name == "this" => self
-                    .parent_symbol(symbol, is_function)
-                    .and_then(|f| self[f].kind.as_fn())
-                    .and_then(|f| f.this_ty)
-                    .unwrap_or(types.unknown),
+                None if r.name == "this" => match self.parent_symbol(symbol, is_function) {
+                    Some(f) => match &self[f].kind {
+                        SymbolKind::Fn(f) => f.this_ty.unwrap_or(types.unknown),
+                        _ => self.resolve_closure_type(resolver, f, ClosureValue::This),
+                    },
+                    None => types.unknown,
+                },
                 None => types.unknown,
             },
             SymbolKind::Decl(decl) => {
@@ -340,6 +361,8 @@ impl Hir {
                         (_, 1) => types.int,
                         _ => types.unknown,
                     }
+                } else if let Some(&(closure, index)) = resolver.closure_params.get(&symbol) {
+                    self.resolve_closure_type(resolver, closure, ClosureValue::Param(index))
                 } else if decl.is_param || decl.is_pat || decl.is_import {
                     types.unknown
                 } else {
@@ -596,13 +619,138 @@ impl Hir {
         self.union_type(result_types)
     }
 
-    fn resolve_params(&mut self, resolver: &mut TypeResolver, scope: Scope) -> Vec<(String, Type)> {
-        let params = self[scope]
+    fn scope_params(&self, scope: Scope) -> impl Iterator<Item = Symbol> + '_ {
+        self[scope]
             .symbols
             .iter()
             .copied()
             .take_while(|&s| self[s].is_param())
-            .collect::<Vec<_>>();
+    }
+
+    /// The type of a parameter or `this` in a closure that is passed to a function
+    /// of the standard library, e.g. `x` in `[1, 2].map(|x| x + 1)`.
+    ///
+    /// Definitions only contain the type `Fn`, so the functions are listed here.
+    fn resolve_closure_type(
+        &mut self,
+        resolver: &mut TypeResolver,
+        closure: Symbol,
+        value: ClosureValue,
+    ) -> Type {
+        let types = self.builtin_types;
+
+        let (call, mut arg_index) = match resolver.closure_args.get(&closure) {
+            Some(&(call, index)) => match self[call].kind.as_call() {
+                Some(call) => (call.clone(), index),
+                None => return types.unknown,
+            },
+            None => return types.unknown,
+        };
+        let mut args = call.arguments;
+
+        // Both `array.map(..)` and `map(array, ..)` are possible.
+        let (function, receiver) = match call.lhs.map(|lhs| (lhs, &self[lhs].kind)) {
+            Some((_, SymbolKind::Binary(b))) if b.is_field_access() => (b.rhs, b.lhs),
+            Some((lhs, SymbolKind::Ref(_))) if arg_index > 0 => {
+                arg_index -= 1;
+                (Some(lhs), Some(args.remove(0)))
+            }
+            _ => return types.unknown,
+        };
+        let (function, receiver) = match (function, receiver) {
+            (Some(f), Some(r)) => (f, r),
+            _ => return types.unknown,
+        };
+        let name = self[function].name(self).unwrap_or_default().to_string();
+
+        // Functions of scripts can do anything.
+        if self
+            .functions_by_name(resolver, function, &name)
+            .into_iter()
+            .any(|f| self.has_this(f))
+        {
+            return types.unknown;
+        }
+
+        let param_count = match &self[closure].kind {
+            SymbolKind::Closure(c) => self.scope_params(c.scope).count(),
+            _ => 0,
+        };
+
+        let receiver_ty = self.resolve_type_for_symbol(resolver, receiver);
+
+        match &self[self.unalias(receiver_ty)].kind {
+            TypeKind::Array(array) => {
+                let item = array.items;
+
+                match (name.as_str(), arg_index, value) {
+                    // The only parameter is the index.
+                    ("for_each", 0, ClosureValue::Param(0)) => types.int,
+                    ("for_each", 0, ClosureValue::This) => item,
+                    (
+                        "map" | "filter" | "some" | "all" | "find" | "find_map" | "index_of"
+                        | "retain" | "drain",
+                        0,
+                        value,
+                    ) => match value {
+                        ClosureValue::Param(0) => item,
+                        ClosureValue::Param(1) => types.int,
+                        ClosureValue::This if param_count == 0 => item,
+                        _ => types.unknown,
+                    },
+                    // The type of the result can be different each time.
+                    ("reduce" | "reduce_rev", 0, ClosureValue::Param(1)) => item,
+                    ("reduce" | "reduce_rev", 0, ClosureValue::Param(2)) => types.int,
+                    (
+                        "sort" | "sort_by" | "order" | "order_by" | "dedup",
+                        0,
+                        ClosureValue::Param(0 | 1),
+                    ) => item,
+                    ("zip", 1, ClosureValue::Param(0)) => item,
+                    ("zip", 1, ClosureValue::Param(1)) => {
+                        let other = self.resolve_type_for_symbol(resolver, args[0]);
+
+                        match &self[self.unalias(other)].kind {
+                            TypeKind::Array(array) => array.items,
+                            _ => types.unknown,
+                        }
+                    }
+                    ("zip", 1, ClosureValue::Param(2)) => types.int,
+                    _ => types.unknown,
+                }
+            }
+            TypeKind::Object(object)
+                if arg_index == 0
+                    && matches!(name.as_str(), "map" | "filter" | "retain" | "drain") =>
+            {
+                match value {
+                    ClosureValue::Param(0) => types.string,
+                    ClosureValue::Param(1) => {
+                        let values = object.fields.values().copied().collect::<Vec<_>>();
+                        self.known_union_type(values)
+                    }
+                    ClosureValue::This if param_count == 1 => {
+                        let values = object.fields.values().copied().collect::<Vec<_>>();
+                        self.known_union_type(values)
+                    }
+                    _ => types.unknown,
+                }
+            }
+            _ => types.unknown,
+        }
+    }
+
+    /// Nothing is known if there are no types.
+    fn known_union_type(&mut self, types: Vec<Type>) -> Type {
+        if types.is_empty() {
+            self.builtin_types.unknown
+        } else {
+            self.union_type(types)
+        }
+    }
+
+    fn resolve_params(&mut self, resolver: &mut TypeResolver, scope: Scope) -> Vec<(String, Type)> {
+        let params = self.scope_params(scope).collect::<Vec<_>>();
 
         params
             .into_iter()
@@ -856,14 +1004,32 @@ impl Hir {
         symbol: Symbol,
         name: &str,
     ) -> Vec<Symbol> {
+        let is_method = matches!(&self[symbol].kind, SymbolKind::Ref(r) if r.field_access);
+
         let source = match self[symbol].source.source {
             Some(s) => s,
             None => return Vec::new(),
         };
 
+        let imported = if resolver.importing.contains(&source) {
+            self.imported_scopes(source, self.visible_symbols_from_symbol(symbol))
+        } else {
+            Vec::new()
+        };
+
+        let functions = |scope| resolver.functions.get(&(scope, name.to_string()));
+
+        // The order matters if there is more than one with the same type.
         self.method_scopes(source)
-            .filter_map(|scope| resolver.functions.get(&(scope, name.to_string())))
+            .filter_map(functions)
             .flatten()
+            .chain(
+                imported
+                    .into_iter()
+                    .filter_map(functions)
+                    .flatten()
+                    .filter(|&&f| is_method && self.is_imported_method(f)),
+            )
             .copied()
             .collect()
     }
@@ -984,6 +1150,13 @@ impl Hir {
         self.inferred_types.push(ty);
         ty
     }
+}
+
+/// A value that is available in a closure.
+#[derive(Debug, Clone, Copy)]
+enum ClosureValue {
+    Param(usize),
+    This,
 }
 
 fn is_function(kind: &SymbolKind) -> bool {

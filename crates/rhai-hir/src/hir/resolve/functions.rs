@@ -5,8 +5,9 @@ use crate::{
     source::Source,
     symbol::SymbolKind,
     ty::{Type, TypeKind},
-    Hir, Scope, Symbol,
+    HashSet, Hir, Module, Scope, Symbol,
 };
+use rhai_rowan::TextSize;
 
 /// How well the type of an argument matches the type of a parameter.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
@@ -142,10 +143,20 @@ impl Hir {
     ///
     /// If the type is unknown, everything is returned.
     #[must_use]
-    pub fn methods(&self, source: Source, receiver: Type) -> Vec<Method> {
+    pub fn methods(&self, source: Source, offset: TextSize, receiver: Type) -> Vec<Method> {
+        let imported = self
+            .imported_scopes(
+                source,
+                self.visible_symbols_from_offset(source, offset, false),
+            )
+            .into_iter()
+            .flat_map(|scope| self.scope_symbols(scope))
+            .filter(|&s| self.is_imported_method(s));
+
         let mut methods = self
             .method_scopes(source)
             .flat_map(|scope| self.scope_symbols(scope))
+            .chain(imported)
             .filter(|&s| {
                 self[s]
                     .kind
@@ -168,7 +179,54 @@ impl Hir {
         methods
     }
 
-    /// Methods can only be in the global namespace, or in the same script.
+    /// The modules that are imported by any of the symbols, directly or indirectly.
+    ///
+    /// The last import is the first.
+    pub(super) fn imported_scopes(
+        &self,
+        source: Source,
+        visible_symbols: impl Iterator<Item = Symbol>,
+    ) -> Vec<Scope> {
+        let mut seen = HashSet::from_iter(self.module_by_source(source));
+        let mut scopes = Vec::new();
+
+        for symbol in visible_symbols {
+            self.collect_imported_scopes(symbol, &mut seen, &mut scopes);
+        }
+
+        scopes
+    }
+
+    fn collect_imported_scopes(
+        &self,
+        symbol: Symbol,
+        seen: &mut HashSet<Module>,
+        scopes: &mut Vec<Scope>,
+    ) {
+        let module = match self[symbol].kind.as_import().and_then(|i| i.target) {
+            Some(m) if seen.insert(m) => m,
+            _ => return,
+        };
+        let scope = self[module].scope;
+        scopes.push(scope);
+
+        for symbol in self.scope_symbols_rev(scope) {
+            self.collect_imported_scopes(symbol, seen, scopes);
+        }
+    }
+
+    /// Only functions such as `fn int.foo()` can be called without the name of the module.
+    pub(super) fn is_imported_method(&self, function: Symbol) -> bool {
+        self[function].export
+            && self[function]
+                .kind
+                .as_fn()
+                .map_or(false, |f| !f.is_def && f.this_ty.is_some())
+    }
+
+    /// Methods can be in the global namespace, or in the same script.
+    ///
+    /// The ones in imported modules are special, see [`Self::imported_scopes`].
     pub(super) fn method_scopes(&self, source: Source) -> impl Iterator<Item = Scope> + '_ {
         let static_scope = self[self.static_module].scope;
 

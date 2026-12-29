@@ -115,7 +115,7 @@ pub(crate) async fn load_document<E: Environment>(context: &Context<World<E>>, u
             }
 
             ws.add_document(uri, &source);
-            ws.hir.resolve_all();
+            ws.resolve();
             true
         }
         Err(error) => {
@@ -135,5 +135,5 @@ pub(crate) async fn update_document<E: Environment>(ctx: Context<World<E>>, uri:
     let mut ws = ctx.workspaces.write().await;
     let ws = ws.by_document_mut(&uri);
     ws.add_document(uri, text);
-    ws.hir.resolve_all();
+    ws.resolve();
 }

@@ -62,7 +62,7 @@ pub(crate) async fn completion<E: Environment>(
 
     if let Some(access) = FieldAccess::at(&syntax, offset) {
         Ok(Some(CompletionResponse::Array(
-            access.complete(ws, doc, source),
+            access.complete(ws, doc, source, offset),
         )))
     } else if query.is_path() {
         let modules = ws
@@ -255,6 +255,7 @@ impl FieldAccess {
         ws: &Workspace<E>,
         doc: &Document,
         source: Source,
+        offset: TextSize,
     ) -> Vec<CompletionItem> {
         let hir = &ws.hir;
 
@@ -298,7 +299,7 @@ impl FieldAccess {
             );
         }
 
-        items.extend(self.complete_methods(hir, source, receiver));
+        items.extend(self.complete_methods(hir, source, offset, receiver));
 
         for item in &mut items {
             let new_text = item
@@ -313,11 +314,17 @@ impl FieldAccess {
         items
     }
 
-    fn complete_methods(&self, hir: &Hir, source: Source, receiver: Type) -> Vec<CompletionItem> {
+    fn complete_methods(
+        &self,
+        hir: &Hir,
+        source: Source,
+        offset: TextSize,
+        receiver: Type,
+    ) -> Vec<CompletionItem> {
         // Overloads are shown as one item, the first one is the best match.
         let mut methods = IndexMap::<(&str, bool), Vec<_>>::default();
 
-        for method in hir.methods(source, receiver) {
+        for method in hir.methods(source, offset, receiver) {
             if let SymbolKind::Fn(f) = &hir[method.symbol].kind {
                 methods
                     .entry((f.name.as_str(), f.getter || f.setter))

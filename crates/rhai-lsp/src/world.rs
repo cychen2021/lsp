@@ -1,5 +1,6 @@
 use crate::{
     config::{InitConfig, LspConfig},
+    standard,
     utils::Debouncer,
     IndexMap,
 };
@@ -146,6 +147,13 @@ impl<E: Environment> Workspace<E> {
     }
 }
 
+impl Document {
+    /// Whether it is a part of the server, and not a file of the user.
+    pub(crate) fn is_standard(&self) -> bool {
+        self.uri.scheme() == standard::URL_SCHEME
+    }
+}
+
 impl<E: Environment> Workspace<E> {
     pub(crate) fn document(&self, url: &Url) -> Result<&Document, rpc::Error> {
         self.documents
@@ -252,7 +260,50 @@ impl<E: Environment> Workspace<E> {
 
             self.add_document(document_url, &source_text);
         }
+        self.resolve();
+    }
+
+    /// This has to be called after all changes of documents or the configuration.
+    pub(crate) fn resolve(&mut self) {
+        self.update_standard_library();
         self.hir.resolve_all();
+    }
+
+    /// Add the definitions of the standard library that are part of the server,
+    /// or remove them if they are not needed.
+    fn update_standard_library(&mut self) {
+        let has_definitions = self.hir.symbols().any(|(_, data)| {
+            data.kind
+                .as_fn()
+                .map_or(false, |f| f.is_def && f.name == standard::MARKER_FUNCTION)
+                && data
+                    .source
+                    .source
+                    .map_or(false, |s| self.hir[s].url.scheme() != standard::URL_SCHEME)
+        });
+        let enabled = self.config.standard_library && !has_definitions;
+
+        if enabled == self.has_standard_library() {
+            return;
+        }
+
+        for doc in &*standard::DOCUMENTS {
+            if enabled {
+                self.hir.add_source(&doc.uri, &doc.parse.clone_syntax());
+                self.documents.insert(doc.uri.clone(), doc.clone());
+            } else {
+                if let Some(source) = self.hir.source_by_url(&doc.uri) {
+                    self.hir.remove_source(source);
+                }
+                self.documents.remove(&doc.uri);
+            }
+        }
+
+        self.check_operators();
+    }
+
+    pub(crate) fn has_standard_library(&self) -> bool {
+        self.documents.contains_key(&standard::DOCUMENTS[0].uri)
     }
 
     pub fn add_document(&mut self, url: Url, text: &str) {

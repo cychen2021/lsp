@@ -1,4 +1,4 @@
-use crate::world::World;
+use crate::{diagnostics::publish_all_diagnostics, world::World};
 use anyhow::Context as AnyhowContext;
 use lsp_async_stub::{Context, Params, RequestWriter};
 use lsp_types::{
@@ -31,9 +31,17 @@ pub async fn configuration_change<E: Environment>(
         if let Err(error) = ws.config.update_from_json(settings) {
             tracing::error!(?error, "invalid configuration");
         }
+        ws.resolve();
     }
+
+    drop(workspaces);
+    context
+        .clone()
+        .all_diagnostics_debouncer
+        .spawn(publish_all_diagnostics(context.clone()));
 }
 
+/// Fetch the configuration, the files have to be resolved again after this.
 #[tracing::instrument(skip_all)]
 pub async fn update_configuration<E: Environment>(context: Context<World<E>>) {
     let init_config = context.init_config.load();

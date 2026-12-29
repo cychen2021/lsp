@@ -12,7 +12,9 @@ pub(crate) async fn publish_all_diagnostics<E: Environment>(context: Context<Wor
     let workspaces = context.workspaces.read().await;
     let document_urls = workspaces
         .iter()
-        .flat_map(|(_, ws)| ws.documents.values().map(|doc| doc.uri.clone()))
+        .flat_map(|(_, ws)| ws.documents.values())
+        .filter(|doc| !doc.is_standard())
+        .map(|doc| doc.uri.clone())
         .collect::<Vec<_>>();
     drop(workspaces);
 

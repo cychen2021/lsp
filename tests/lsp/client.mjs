@@ -121,6 +121,7 @@ export class Client {
       processId: null,
       rootUri: rootUri ?? null,
       capabilities: {},
+      initializationOptions: options.initializationOptions,
       workspaceFolders: rootUri ? [{ uri: rootUri, name: "test" }] : null,
     });
     client.capabilities = capabilities;

@@ -62,6 +62,8 @@ pub fn validate(root: &SyntaxNode, errors: &mut Vec<ParseError>) {
         errors,
         functions: HashSet::new(),
         variables: Vec::new(),
+        captures: HashSet::new(),
+        constant_closures: HashSet::new(),
     };
 
     validator.children(
@@ -88,6 +90,10 @@ struct Validator<'e> {
     functions: HashSet<(Option<String>, String, usize)>,
     /// Variables that are visible at this point and whether they are constant.
     variables: Vec<(String, bool)>,
+    /// Variables that are used in the current closure, but declared elsewhere.
+    captures: HashSet<String>,
+    /// Closures without captures, Rhai knows their type during parsing.
+    constant_closures: HashSet<TextRange>,
 }
 
 impl Validator<'_> {
@@ -147,7 +153,18 @@ impl Validator<'_> {
                 self.function(node);
                 self.function_body(node);
             }
-            EXPR_CLOSURE => self.function_body(node),
+            EXPR_CLOSURE => {
+                let outer = std::mem::take(&mut self.captures);
+                self.function_body(node);
+                let captures = std::mem::replace(&mut self.captures, outer);
+
+                if captures.is_empty() {
+                    self.constant_closures.insert(node.text_range());
+                }
+                for name in captures {
+                    self.capture(&name);
+                }
+            }
             EXPR_LOOP | EXPR_WHILE | EXPR_DO => {
                 for child in node.children() {
                     let is_body = child.kind() == EXPR_BLOCK;
@@ -165,10 +182,10 @@ impl Validator<'_> {
             }
             EXPR_FOR => self.for_loop(node, pos),
             EXPR_IF | SWITCH_ARM_CONDITION => {
+                self.children(node, pos);
                 if let Some(cond) = node.children().find(|c| c.kind() == EXPR) {
                     self.bool_expr(&cond);
                 }
-                self.children(node, pos);
             }
             EXPR_BREAK | EXPR_CONTINUE => {
                 if !pos.in_loop {
@@ -224,6 +241,8 @@ impl Validator<'_> {
                 for ident in tokens(node).filter(|t| t.kind() == IDENT) {
                     self.name(&ident);
                 }
+                // The first part might be in parentheses.
+                self.children(node, pos);
             }
             EXPR_PAREN => {
                 // `()` is a single token in Rhai.
@@ -508,10 +527,20 @@ impl Validator<'_> {
         }
     }
 
+    /// A variable is used in the current closure.
+    fn capture(&mut self, name: &str) {
+        if !self.variables.iter().any(|(variable, _)| variable == name) {
+            self.captures.insert(name.into());
+        }
+    }
+
     fn ident_expr(&mut self, node: &SyntaxNode, ident: &SyntaxToken, pos: Position) {
         let name = ident.text();
 
         if !is_reserved_ident(name) {
+            if is_variable(node) {
+                self.capture(name);
+            }
             return;
         }
 
@@ -693,10 +722,16 @@ impl Validator<'_> {
     }
 
     fn bool_expr(&mut self, expr: &SyntaxNode) {
-        if !matches!(
-            LiteralKind::of(expr),
-            LiteralKind::Bool | LiteralKind::Logical | LiteralKind::Other
-        ) {
+        let is_closure = unwrap_expr(expr).map_or(false, |e| {
+            e.kind() == EXPR_CLOSURE && self.constant_closures.contains(&e.text_range())
+        });
+
+        if is_closure
+            || !matches!(
+                LiteralKind::of(expr),
+                LiteralKind::Bool | LiteralKind::Logical | LiteralKind::Other
+            )
+        {
             self.error(expr.text_range(), "expected a boolean expression");
         }
     }
@@ -785,8 +820,7 @@ impl SwitchCase {
                 let expr = unwrap_expr(expr)?;
 
                 match expr.kind() {
-                    // These are compiled to function pointers.
-                    EXPR_CLOSURE => return Some(Self::Other),
+                    // This is compiled to a function pointer, unlike closures.
                     EXPR_CALL => {
                         let callee = expr.first_child()?;
                         let mut args = callee.next_sibling()?.children();
@@ -892,6 +926,20 @@ fn unwrap_expr(expr: &SyntaxNode) -> Option<SyntaxNode> {
     }
 
     Some(expr)
+}
+
+/// Whether an `EXPR_IDENT` is a variable, and not a property or the name of a function.
+fn is_variable(node: &SyntaxNode) -> bool {
+    let expr = match node.parent() {
+        Some(e) => e,
+        None => return true,
+    };
+
+    expr.parent().map_or(true, |parent| match parent.kind() {
+        EXPR_CALL => parent.first_child().as_ref() != Some(&expr),
+        EXPR_BINARY if is_access(&parent) => parent.last_child().as_ref() != Some(&expr),
+        _ => true,
+    })
 }
 
 fn is_access(node: &SyntaxNode) -> bool {

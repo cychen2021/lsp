@@ -767,7 +767,9 @@ impl<'lexer> AmbiguousTokens<'lexer> {
                             span.start..(span.start + range_idx),
                         )),
                         range: Some((
-                            if range.ends_with('=') {
+                            if range == "..." {
+                                SyntaxKind::OP_SPREAD
+                            } else if range.ends_with('=') {
                                 SyntaxKind::OP_RANGE_INCLUSIVE
                             } else {
                                 SyntaxKind::OP_RANGE

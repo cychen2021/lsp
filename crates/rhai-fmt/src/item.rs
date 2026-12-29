@@ -2,7 +2,7 @@ use std::io::{self, Write};
 
 use rhai_rowan::{
     ast::{AstNode, Item, Stmt},
-    syntax::SyntaxElement,
+    syntax::{SyntaxElement, SyntaxKind},
 };
 
 use crate::{algorithm::Formatter, util::ScopedStatic};
@@ -18,10 +18,20 @@ impl<S: Write> Formatter<S> {
     pub(crate) fn fmt_item(&mut self, item: Item) -> io::Result<()> {
         let syntax = item.syntax();
         if self.verbatim.contains(&syntax.text_range()) {
-            for token in syntax
+            let mut tokens = syntax
                 .descendants_with_tokens()
                 .filter_map(SyntaxElement::into_token)
+                .collect::<Vec<_>>();
+
+            // Whitespace after the item might also be part of it, but it is added separately.
+            while tokens
+                .last()
+                .map_or(false, |t| t.kind() == SyntaxKind::WHITESPACE)
             {
+                tokens.pop();
+            }
+
+            for token in tokens {
                 self.word(token.static_text())?;
             }
             return Ok(());
