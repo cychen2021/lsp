@@ -73,6 +73,8 @@ function clientOptions(): LanguageClientOptions {
       { scheme: "untitled", language: "rhai" },
     ],
     outputChannel: getOutput(),
+    // The content is provided by `registerStandardLibrary`.
+    initializationOptions: { standardDefinitions: true },
     middleware: {
       async provideCompletionItem(document, position, context, token, next) {
         const result = await next(document, position, context, token);

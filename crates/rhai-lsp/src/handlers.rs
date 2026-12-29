@@ -25,6 +25,9 @@ pub(crate) use document_symbols::*;
 mod syntax_tree;
 pub(crate) use syntax_tree::*;
 
+mod standard;
+pub(crate) use standard::*;
+
 mod convert_offsets;
 pub(crate) use convert_offsets::*;
 

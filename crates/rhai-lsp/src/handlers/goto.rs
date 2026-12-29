@@ -69,11 +69,17 @@ async fn goto_target<E: Environment>(
         .selection_or_text_range()
         .and_then(|range| doc.mapper.range(range).map(LspExt::into_lsp));
 
+    let can_open_standard = context.init_config.load().standard_definitions;
+
     let links = targets_of(&ws.hir, symbol)
         .into_iter()
         .filter_map(|target| {
             let target_data = &ws.hir[target];
             let target_document = ws.document(&ws.hir[target_data.source.source?].url).ok()?;
+
+            if target_document.is_standard() && !can_open_standard {
+                return None;
+            }
 
             let target_range = target_document
                 .mapper

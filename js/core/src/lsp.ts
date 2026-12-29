@@ -56,6 +56,17 @@ export namespace Client {
         tree: SyntaxTree;
       } | null;
     };
+    "rhai/standardDefinitions": {
+      params: {
+        /**
+         * URI of the file, the scheme is `rhai-standard`.
+         */
+        uri: string;
+      };
+      response: {
+        text: string;
+      } | null;
+    };
     "rhai/convertOffsets": {
       params: {
         /**

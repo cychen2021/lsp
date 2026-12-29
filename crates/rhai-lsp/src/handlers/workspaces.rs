@@ -1,5 +1,8 @@
 use super::update_configuration;
-use crate::world::{Workspace, World};
+use crate::{
+    diagnostics::publish_all_diagnostics,
+    world::{Workspace, World},
+};
 use lsp_async_stub::{Context, Params};
 use lsp_types::DidChangeWorkspaceFoldersParams;
 use rhai_common::environment::Environment;
@@ -31,5 +34,14 @@ pub async fn workspace_change<E: Environment>(
     }
 
     drop(workspaces);
-    update_configuration(context).await;
+    update_configuration(context.clone()).await;
+
+    for (_, ws) in context.workspaces.write().await.iter_mut() {
+        ws.resolve();
+    }
+
+    context
+        .clone()
+        .all_diagnostics_debouncer
+        .spawn(publish_all_diagnostics(context));
 }

@@ -50,6 +50,28 @@ pub mod request {
         const METHOD: &'static str = "rhai/syntaxTree";
     }
 
+    pub enum StandardDefinitions {}
+
+    #[derive(Serialize, Deserialize)]
+    #[serde(rename_all = "camelCase")]
+    pub struct StandardDefinitionsParams {
+        /// An URI with the scheme `rhai-standard`.
+        pub uri: Url,
+    }
+
+    #[derive(Serialize, Deserialize)]
+    pub struct StandardDefinitionsResult {
+        pub text: String,
+    }
+
+    impl Request for StandardDefinitions {
+        type Params = StandardDefinitionsParams;
+
+        type Result = Option<StandardDefinitionsResult>;
+
+        const METHOD: &'static str = "rhai/standardDefinitions";
+    }
+
     pub enum ConvertOffsets {}
 
     #[derive(Serialize, Deserialize)]

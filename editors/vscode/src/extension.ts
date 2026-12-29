@@ -4,6 +4,7 @@ import { SyntaxTreeProvider } from "./syntax-tree";
 import { createClient } from "./client";
 import { getOutput } from "./util";
 import { registerCommands } from "./commands";
+import { registerStandardLibrary } from "./standard-library";
 
 let client: LanguageClient | undefined;
 let deactivated = false;
@@ -17,6 +18,7 @@ export async function activate(context: vscode.ExtensionContext) {
   const syntaxTree = new SyntaxTreeProvider(context, () => client);
 
   registerCommands(context, () => client);
+  registerStandardLibrary(context, () => client);
 
   deactivated = false;
 

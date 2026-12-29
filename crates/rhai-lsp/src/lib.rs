@@ -20,6 +20,7 @@ pub use world::{World, WorldState};
 pub(crate) mod config;
 pub(crate) mod diagnostics;
 pub(crate) mod lsp_ext;
+pub(crate) mod standard;
 pub(crate) mod utils;
 pub(crate) mod world;
 
@@ -55,6 +56,7 @@ pub fn create_server<E: Environment>() -> Server<World<E>> {
         .on_request::<lsp_ext::request::HirDump, _>(handlers::hir_dump)
         .on_request::<lsp_ext::request::SyntaxTree, _>(handlers::syntax_tree)
         .on_request::<lsp_ext::request::ConvertOffsets, _>(handlers::convert_offsets)
+        .on_request::<lsp_ext::request::StandardDefinitions, _>(handlers::standard_definitions)
         .build()
 }
 

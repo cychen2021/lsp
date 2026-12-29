@@ -12,7 +12,9 @@ include = ["scripts/**/*.rhai", "definitions/*.d.rhai"]
 exclude = ["scripts/old/**"]
 ```
 
-The extension does not know the functions that your application registers, or the standard library. Generate definition files for them with [`engine.definitions()`](https://docs.rs/rhai/latest/rhai/struct.Engine.html#method.definitions).
+The extension knows the standard library of Rhai, but not the functions that your application registers. Generate definition files for them with [`engine.definitions()`](https://docs.rs/rhai/latest/rhai/struct.Engine.html#method.definitions). These also contain the standard library, then the included one is not used.
+
+Set `rhai.standardLibrary` to `false` if your application does not use the standard library.
 
 ## Language server
 

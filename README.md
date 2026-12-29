@@ -23,7 +23,7 @@ You need stable [Rust](https://rustup.rs/) with the WebAssembly target (`rustup 
 
 ### Functions of your application
 
-The server only knows functions that are in scripts or definition files. It loads all `.rhai` files in the workspace. Generate definitions for everything that is registered in your engine, including the standard library, with the `metadata` and `internals` features of Rhai:
+The server knows the standard library of Rhai, and all functions that are in scripts or definition files. It loads all `.rhai` files in the workspace. Generate definitions for everything else that is registered in your engine with the `metadata` and `internals` features of Rhai:
 
 ```rust
 engine
@@ -32,7 +32,9 @@ engine
     .write_to_dir("definitions")?;
 ```
 
-Otherwise functions such as `print` are reported as unresolved. Use a `Rhai.toml` in the root of the workspace to choose the files:
+These also contain the standard library with exactly the packages and features of your engine, then the included one is not used. Set `"rhai.standardLibrary": false` if your engine has no standard library.
+
+Use a `Rhai.toml` in the root of the workspace to choose the files:
 
 ```toml
 [source]
@@ -49,6 +51,8 @@ cargo install --path crates/rhai-cli
 ```
 
 Then set `"rhai.executable.bundled": false`. The executable is searched in the `PATH`, or set `"rhai.executable.path"`. Other editors can start the server with `rhai lsp stdio`.
+
+The included definitions of the standard library are not files on the disk. Clients that support go to definition for them have to set `standardDefinitions: true` in the initialization options, and request the content of `rhai-standard:` URIs with `rhai/standardDefinitions`, the parameters are `{ uri }` and the result is `{ text }`.
 
 ## Requirements
 

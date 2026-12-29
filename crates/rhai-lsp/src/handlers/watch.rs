@@ -35,7 +35,7 @@ pub(crate) async fn watched_file_change<E: Environment>(
             }
             FileChangeType::DELETED => {
                 ws.remove_document(&uri);
-                ws.hir.resolve_all();
+                ws.resolve();
                 drop(workspaces);
                 clear_diagnostics(context.clone(), uri).await;
             }

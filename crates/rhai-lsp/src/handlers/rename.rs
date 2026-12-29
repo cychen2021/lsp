@@ -1,4 +1,7 @@
-use crate::world::{Workspace, World};
+use crate::{
+    utils::targets_of,
+    world::{Document, Workspace, World},
+};
 use core::iter;
 use lsp_async_stub::{
     rpc::Error,
@@ -42,6 +45,12 @@ pub async fn prepare_rename<E: Environment>(
         .hir
         .symbol_selection_at(source, offset, true)
         .map(|s| (s, &ws.hir[s]));
+
+    if let Some((symbol, _)) = target_symbol {
+        if is_standard(ws, symbol) {
+            return Ok(None);
+        }
+    }
 
     Ok(target_symbol.and_then(|(_, data)| {
         let range = data.selection_range().and_then(|r| doc.mapper.range(r));
@@ -107,6 +116,10 @@ pub async fn rename<E: Environment>(
         } else {
             target_symbol = Some((sym, data));
         }
+
+        if is_standard(ws, sym) {
+            return Ok(None);
+        }
     }
 
     Ok(
@@ -132,6 +145,17 @@ pub async fn rename<E: Environment>(
             _ => None,
         }),
     )
+}
+
+/// Whether the symbol refers to the standard library, the names in it cannot be changed.
+fn is_standard<E: Environment>(ws: &Workspace<E>, symbol: Symbol) -> bool {
+    targets_of(&ws.hir, symbol).into_iter().any(|target| {
+        ws.hir[target]
+            .source
+            .source
+            .and_then(|s| ws.document(&ws.hir[s].url).ok())
+            .map_or(false, Document::is_standard)
+    })
 }
 
 fn rename_symbols<E: Environment>(

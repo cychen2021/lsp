@@ -99,6 +99,12 @@
           "description": "Set whether to include all available information in the HIR dump.",
           "default": true
         },
+        "rhai.standardLibrary": {
+          "type": "boolean",
+          "scope": "resource",
+          "description": "Use the included definitions of the standard library of Rhai. They are not used if the workspace contains generated definitions of it.",
+          "default": true
+        },
         "rhai.syntax.semanticTokens": {
           "type": "boolean",
           "scope": "resource",
