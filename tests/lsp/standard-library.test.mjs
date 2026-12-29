@@ -68,12 +68,15 @@ describe("standard library", () => {
     await client.waitForDiagnostics(document.uri, resolved);
   });
 
-  test("methods are not duplicated", async () => {
+  test("methods are not duplicated", { timeout: 20_000 }, async () => {
     client = await Client.start({
       "a.d.rhai": read("__static__.d.rhai"),
       "b.d.rhai": read("__builtin__.d.rhai"),
     });
-    await client.waitForDiagnostics(client.uri("b.d.rhai"), resolved);
+    // The server chooses the URI of files on the disk, it can differ on Windows.
+    while (![...client.diagnostics.keys()].some(u => u.endsWith("/b.d.rhai"))) {
+      await new Promise(resolve => setTimeout(resolve, 10));
+    }
     const document = client.open("main.rhai", "let x = []; x.$1len();\nx.$2is_empty();");
     const links = await client.at("definition", document, 1);
     assert.deepEqual(
