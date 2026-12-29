@@ -255,7 +255,7 @@ pub fn parse_def_fn(ctx: &mut Context) {
 
     if let Some(T!["->"]) = ctx.token() {
         ctx.eat();
-        parse_type_annotation(ctx, TypePosition::End);
+        parse_type_annotation(ctx, TypePosition::Return);
     }
 
     ctx.finish_node();
@@ -298,7 +298,7 @@ pub fn parse_def_op(ctx: &mut Context) {
 
     if let Some(T!["->"]) = ctx.token() {
         ctx.eat();
-        parse_type_annotation(ctx, TypePosition::End);
+        parse_type_annotation(ctx, TypePosition::Return);
     }
 
     if let Some(T!["with"]) = ctx.token() {
@@ -527,6 +527,8 @@ enum TypePosition {
     List,
     /// The type is at the end of the definition.
     End,
+    /// Same as `End`, but the type can be missing.
+    Return,
 }
 
 /// Parse a type in a definition.
@@ -545,7 +547,8 @@ fn parse_type_annotation(ctx: &mut Context, position: TypePosition) {
 
     if !is_regular_type(rest, position) {
         match raw_type_len(rest, position) {
-            Some(0) => return,
+            Some(0) if position == TypePosition::Return => return,
+            Some(0) => {}
             Some(len) => {
                 ctx.start_node(TYPE);
                 ctx.start_node(TYPE_IDENT);
@@ -577,11 +580,11 @@ fn is_regular_type(text: &str, position: TypePosition) -> bool {
         (_, None) | (TypePosition::Param | TypePosition::List, Some(T![","])) => true,
         (TypePosition::Param | TypePosition::List, Some(T![")"])) => is_list_end(&after[1..]),
         // The start of an array type might be missing, e.g. `Plain; 2]`.
-        (TypePosition::End, Some(T![";"])) => !after[1..]
+        (TypePosition::End | TypePosition::Return, Some(T![";"])) => !after[1..]
             .trim_start()
             .starts_with(|c: char| c.is_ascii_digit()),
-        (TypePosition::End, Some(T!["}"] | T!["with"])) => true,
-        (TypePosition::End, Some(_)) => {
+        (TypePosition::End | TypePosition::Return, Some(T!["}"] | T!["with"])) => true,
+        (TypePosition::End | TypePosition::Return, Some(_)) => {
             before[before.trim_end().len()..].contains('\n') || before.ends_with("*/")
         }
         _ => false,
@@ -601,7 +604,7 @@ fn is_list_end(text: &str) -> bool {
 fn raw_type_len(text: &str, position: TypePosition) -> Option<usize> {
     let line = text.lines().next().unwrap_or_default();
 
-    if position == TypePosition::End {
+    if matches!(position, TypePosition::End | TypePosition::Return) {
         return Some(
             line.rfind(';')
                 .map_or(line, |i| &line[..i])
