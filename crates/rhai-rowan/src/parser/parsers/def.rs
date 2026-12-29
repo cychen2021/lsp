@@ -143,7 +143,7 @@ pub fn parse_def_module_inline(ctx: &mut Context) {
     ctx.start_node(DEF_MODULE_INLINE);
 
     expect_token!(ctx in node, T!["module"]);
-    expect_token!(ctx in node, T!["ident"]);
+    parse_def_name(ctx);
 
     expect_token!(ctx in node, T!["{"]);
 
@@ -178,6 +178,7 @@ pub fn parse_def_module(ctx: &mut Context) {
         Some(T!["ident"] | T!["lit_str"] | T!["static"]) => {
             ctx.eat();
         }
+        Some(token) if token.is_reserved_keyword() => parse_def_name(ctx),
         _ => {}
     }
 
@@ -204,11 +205,11 @@ pub fn parse_def_const(ctx: &mut Context) {
     ctx.start_node(DEF_CONST);
 
     expect_token!(ctx in node, T!["const"]);
-    expect_token!(ctx in node, T!["ident"]);
+    parse_def_name(ctx);
 
     if let Some(T![":"]) = ctx.token() {
         ctx.eat();
-        super::ty::parse_type(ctx);
+        parse_type_annotation(ctx, TypePosition::End);
     }
 
     ctx.finish_node();
@@ -219,11 +220,11 @@ pub fn parse_def_let(ctx: &mut Context) {
     ctx.start_node(DEF_LET);
 
     expect_token!(ctx in node, T!["let"]);
-    expect_token!(ctx in node, T!["ident"]);
+    parse_def_name(ctx);
 
     if let Some(T![":"]) = ctx.token() {
         ctx.eat();
-        super::ty::parse_type(ctx);
+        parse_type_annotation(ctx, TypePosition::End);
     }
 
     ctx.finish_node();
@@ -235,16 +236,13 @@ pub fn parse_def_fn(ctx: &mut Context) {
 
     expect_token!(ctx in node, T!["fn"]);
 
-    let token = require_token!(ctx in node);
+    let rest = ctx.rest();
+    let is_accessor = matches!(&rest[..name_len(rest)], "get" | "set");
 
-    if token == T!["ident"] && ctx.slice() == "get" || ctx.slice() == "set" {
-        ctx.eat();
+    parse_def_name(ctx);
 
-        if ctx.token() == Some(T!["ident"]) {
-            ctx.eat();
-        }
-    } else {
-        expect_token!(ctx in node, T!["ident"]);
+    if is_accessor && name_len(ctx.rest()) > 0 {
+        parse_def_name(ctx);
     }
 
     if !matches!(ctx.token(), Some(T!["("])) {
@@ -257,7 +255,7 @@ pub fn parse_def_fn(ctx: &mut Context) {
 
     if let Some(T!["->"]) = ctx.token() {
         ctx.eat();
-        super::ty::parse_type(ctx);
+        parse_type_annotation(ctx, TypePosition::End);
     }
 
     ctx.finish_node();
@@ -276,14 +274,14 @@ pub fn parse_def_op(ctx: &mut Context) {
     }
     ctx.eat();
 
-    let token = require_token!(ctx in node);
+    // The names of custom operators can be almost anything.
+    let rest = ctx.rest();
+    let name_len = rest
+        .find(|c: char| c == '(' || c == ';' || c.is_whitespace())
+        .unwrap_or(rest.len());
 
-    if token.infix_binding_power().is_some()
-        || token.prefix_binding_power().is_some()
-        || matches!(token, T!["ident"])
-        || token.is_reserved_keyword()
-    {
-        ctx.eat_as(T!["ident"]);
+    if name_len > 0 {
+        ctx.eat_raw(T!["ident"], name_len);
     } else {
         ctx.add_error(ParseErrorKind::UnexpectedToken);
         ctx.finish_node();
@@ -300,7 +298,7 @@ pub fn parse_def_op(ctx: &mut Context) {
 
     if let Some(T!["->"]) = ctx.token() {
         ctx.eat();
-        super::ty::parse_type(ctx);
+        parse_type_annotation(ctx, TypePosition::End);
     }
 
     if let Some(T!["with"]) = ctx.token() {
@@ -358,7 +356,7 @@ pub fn parse_def_type(ctx: &mut Context) {
     if token == T!["..."] {
         ctx.eat();
     } else {
-        super::ty::parse_type(ctx);
+        parse_type_annotation(ctx, TypePosition::End);
     }
 
     ctx.finish_node();
@@ -430,7 +428,8 @@ fn parse_typed_param(ctx: &mut Context) {
         ctx.eat();
     }
 
-    if !matches!(ctx.token(), Some(T!["_"] | T!["ident"])) {
+    if name_len(ctx.rest()) == 0 {
+        ctx.token();
         ctx.add_error(ParseErrorKind::ExpectedOneOfTokens(vec![
             T!["_"],
             T!["ident"],
@@ -439,11 +438,11 @@ fn parse_typed_param(ctx: &mut Context) {
         return;
     }
 
-    ctx.eat_as(T!["ident"]);
+    parse_def_name(ctx);
 
     expect_token!(ctx in node, T![":"]);
 
-    super::ty::parse_type(ctx);
+    parse_type_annotation(ctx, TypePosition::Param);
 
     ctx.finish_node();
 }
@@ -472,7 +471,7 @@ fn parse_type_list(ctx: &mut Context) {
             break;
         }
 
-        super::ty::parse_type(ctx);
+        parse_type_annotation(ctx, TypePosition::List);
 
         let end_token = require_token!(ctx in node);
 
@@ -491,4 +490,157 @@ fn parse_type_list(ctx: &mut Context) {
     }
 
     ctx.finish_node();
+}
+
+/// The length of the name at the start of the text.
+///
+/// `$` is used in the names of special functions, e.g. `index$get$` or `anon$1234`.
+fn name_len(text: &str) -> usize {
+    if text.starts_with(|c: char| c.is_ascii_digit()) {
+        return 0;
+    }
+    text.find(|c: char| !(c.is_alphanumeric() || c == '_' || c == '$'))
+        .unwrap_or(text.len())
+}
+
+/// Parse the name of a definition.
+///
+/// Hosts are free to register anything, so it might also be a keyword.
+fn parse_def_name(ctx: &mut Context) {
+    match name_len(ctx.rest()) {
+        0 => {
+            if ctx.token().is_some() {
+                ctx.add_error(ParseErrorKind::ExpectedToken(T!["ident"]));
+            } else {
+                ctx.add_error(ParseErrorKind::UnexpectedEof);
+            }
+        }
+        len => ctx.eat_raw(T!["ident"], len),
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum TypePosition {
+    /// The type of a named parameter.
+    Param,
+    /// An item in a list of types.
+    List,
+    /// The type is at the end of the definition.
+    End,
+}
+
+/// Parse a type in a definition.
+///
+/// The definitions that are generated by Rhai contain Rust type names, or whatever is left of them
+/// after the text before the last `::` was removed, some examples of what is possible:
+///
+/// ```text
+/// fn foo(a: range=, b: Plain>>, c: Type With Spaces) -> ;
+/// fn bar(a: fn(i64) -> bool, b: Plain)>) -> u8; 2];
+/// ```
+///
+/// Everything that is not a type in our syntax becomes a type identifier with the entire text.
+fn parse_type_annotation(ctx: &mut Context, position: TypePosition) {
+    let rest = ctx.rest();
+
+    if !is_regular_type(rest, position) {
+        match raw_type_len(rest, position) {
+            Some(0) => return,
+            Some(len) => {
+                ctx.start_node(TYPE);
+                ctx.start_node(TYPE_IDENT);
+                ctx.eat_raw(T!["ident"], len);
+                ctx.finish_node();
+                ctx.finish_node();
+                return;
+            }
+            None => {}
+        }
+    }
+
+    super::ty::parse_type(ctx);
+}
+
+/// Whether the text starts with a type in our syntax, and it is the entire type.
+fn is_regular_type(text: &str, position: TypePosition) -> bool {
+    let mut ctx = Context::new(text);
+    super::ty::parse_type(&mut ctx);
+    let next_token = ctx.token();
+
+    if ctx.has_errors() {
+        return false;
+    }
+
+    let (before, after) = text.split_at(ctx.offset());
+
+    match (position, next_token) {
+        (_, None) | (TypePosition::Param | TypePosition::List, Some(T![","])) => true,
+        (TypePosition::Param | TypePosition::List, Some(T![")"])) => is_list_end(&after[1..]),
+        // The start of an array type might be missing, e.g. `Plain; 2]`.
+        (TypePosition::End, Some(T![";"])) => !after[1..]
+            .trim_start()
+            .starts_with(|c: char| c.is_ascii_digit()),
+        (TypePosition::End, Some(T!["}"] | T!["with"])) => true,
+        (TypePosition::End, Some(_)) => {
+            before[before.trim_end().len()..].contains('\n') || before.ends_with("*/")
+        }
+        _ => false,
+    }
+}
+
+/// Whether the text is what can be expected after `)`.
+fn is_list_end(text: &str) -> bool {
+    let text = text.trim_start_matches([' ', '\t']);
+    text.is_empty()
+        || ["->", ";", "\n", "\r", "//", "/*", "with"]
+            .iter()
+            .any(|s| text.starts_with(s))
+}
+
+/// Find the end of a type that is not in our syntax.
+fn raw_type_len(text: &str, position: TypePosition) -> Option<usize> {
+    let line = text.lines().next().unwrap_or_default();
+
+    if position == TypePosition::End {
+        return Some(
+            line.rfind(';')
+                .map_or(line, |i| &line[..i])
+                .trim_end()
+                .len(),
+        );
+    }
+
+    let find_end = |balanced: bool| {
+        let mut depth = 0_usize;
+        let mut prev = ' ';
+
+        for (i, c) in line.char_indices() {
+            match c {
+                '(' | '[' | '{' | '<' if balanced => depth += 1,
+                ')' if depth == 0 && is_list_end(&line[i + 1..]) => return Some(i),
+                // Some of the opening ones can be missing.
+                ')' | ']' | '}' => depth = depth.saturating_sub(1),
+                '>' if !matches!(prev, '-' | '=') => depth = depth.saturating_sub(1),
+                ',' if depth == 0 => {
+                    let next = line[i + 1..].trim_start();
+                    let after_name = &next[name_len(next)..];
+                    if position == TypePosition::List
+                        || (after_name.starts_with(':') && !after_name.starts_with("::"))
+                    {
+                        return Some(i);
+                    }
+                }
+                // The next parameter, a comma is missing.
+                ':' if depth == 0 && prev != ':' && !line[i + 1..].starts_with(':') => return None,
+                _ => {}
+            }
+            prev = c;
+        }
+
+        None
+    };
+
+    find_end(true)
+        .or_else(|| find_end(false))
+        .map(|end| line[..end].trim_end().len())
 }

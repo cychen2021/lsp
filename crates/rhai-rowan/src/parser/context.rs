@@ -42,6 +42,9 @@ pub struct Context<'src> {
     /// The last parsed expression was a variable or a path (possibly in parentheses),
     /// only these can be called.
     callable_expr: bool,
+
+    last_error_range: Option<TextRange>,
+    same_error_count: usize,
 }
 
 impl<'src> Context<'src> {
@@ -59,6 +62,8 @@ impl<'src> Context<'src> {
             switch_pat_expr: false,
             nested: false,
             callable_expr: false,
+            last_error_range: None,
+            same_error_count: 0,
         }
     }
 
@@ -287,6 +292,55 @@ impl<'src> Context<'src> {
         self.lexer.remainder()
     }
 
+    /// Eat whitespace and comments, and return the rest of the source code.
+    ///
+    /// Nothing else is eaten, even if it is not a valid token.
+    pub(crate) fn rest(&mut self) -> &'src str {
+        if let Some(tokens) = &self.ambiguous_tokens {
+            return &self.lexer.source()[tokens.span().start..];
+        }
+
+        loop {
+            if self.current_token.is_none() {
+                self.current_token = self.lexer.next();
+            }
+
+            match self.current_token {
+                Some(COMMENT_BLOCK | COMMENT_LINE | WHITESPACE) => self.eat(),
+                Some(_) => return &self.lexer.source()[self.lexer.span().start..],
+                None => return "",
+            }
+        }
+    }
+
+    /// Eat a part of what was returned by [`Self::rest`] as a single token.
+    pub(crate) fn eat_raw(&mut self, kind: SyntaxKind, len: usize) {
+        let start = self
+            .ambiguous_tokens
+            .take()
+            .map_or_else(|| self.lexer.span().start, |tokens| tokens.span().start);
+        let end = start + len;
+
+        self.green
+            .token(kind.into(), &self.lexer.source()[start..end]);
+        self.lexer.seek(end);
+        self.current_token = None;
+        self.last_token = Some(kind);
+    }
+
+    /// The end of the last token that was added to the tree, or the start of the current one.
+    pub(crate) fn offset(&self) -> usize {
+        if self.current_token.is_some() {
+            self.lexer.span().start
+        } else {
+            self.lexer.span().end
+        }
+    }
+
+    pub(crate) fn has_errors(&self) -> bool {
+        !self.errors.is_empty()
+    }
+
     #[must_use]
     pub fn slice(&self) -> &str {
         self.ambiguous_tokens
@@ -348,16 +402,25 @@ impl<'src> Context<'src> {
         //
         // If an error happens at the same location at least MAX_SIMILAR_ERROR_COUNT times,
         // we will surely eat the current token.
-        let same_error_count = self
+        if self.last_error_range == Some(err.range) {
+            self.same_error_count += 1;
+        } else {
+            self.last_error_range = Some(err.range);
+            self.same_error_count = 1;
+        }
+
+        let eat = eat || self.same_error_count >= MAX_SIMILAR_ERROR_COUNT;
+
+        // The same error is only useful once.
+        if !self
             .errors
             .iter()
             .rev()
-            .take_while(|e| err.range == e.range)
-            .count();
-
-        self.errors.push(err);
-
-        let eat = eat || (same_error_count + 1) >= MAX_SIMILAR_ERROR_COUNT;
+            .take_while(|e| e.range == err.range)
+            .any(|e| *e == err)
+        {
+            self.errors.push(err);
+        }
 
         if eat {
             self.eat();

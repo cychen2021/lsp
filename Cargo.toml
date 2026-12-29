@@ -1,7 +1,7 @@
 [workspace]
 resolver = "2"
 members = ["crates/*", "fuzz"]
-exclude = ["crates/rhai-wasm"]
+exclude = ["crates/definitions-test", "crates/rhai-wasm"]
 
 [profile.release]
 lto = true

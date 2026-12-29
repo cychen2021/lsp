@@ -244,9 +244,18 @@ impl Hir {
                     }
                 }
 
-                let ret_ty = expr.ret_ty().map_or(self.builtin_types.unknown, |t| {
-                    self.add_type(source, None, &t)
-                });
+                let ret_ty = match expr.ret_ty() {
+                    Some(t) => self.add_type(source, None, &t),
+                    // Rhai omits the type itself if the function was not annotated.
+                    None if expr
+                        .syntax()
+                        .children_with_tokens()
+                        .any(|c| c.kind() == T!["->"]) =>
+                    {
+                        self.builtin_types.unknown
+                    }
+                    None => self.builtin_types.void,
+                };
 
                 let symbol = self.add_symbol(SymbolData {
                     export: true,
@@ -536,6 +545,24 @@ impl Hir {
                     },
                     protected: false,
                     kind: TypeKind::Tuple(types),
+                })
+            }
+            ast::Type::Union(union) => {
+                let types = union
+                    .syntax()
+                    .children()
+                    .filter_map(ast::Type::cast)
+                    .map(|ty| self.add_type(source, None, &ty))
+                    .collect();
+
+                self.types.insert(TypeData {
+                    source: SourceInfo {
+                        source: Some(source),
+                        text_range: Some(union.syntax().text_range()),
+                        selection_text_range,
+                    },
+                    protected: false,
+                    kind: TypeKind::Union(types),
                 })
             }
             ast::Type::Unknown(_) => self.builtin_types.unknown,

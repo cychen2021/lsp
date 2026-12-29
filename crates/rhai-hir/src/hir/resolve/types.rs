@@ -237,11 +237,7 @@ impl Hir {
                 let scope = f.scope;
                 let is_def = f.is_def;
 
-                let ret_ty = if is_def && f.ret_ty == self.builtin_types.unknown {
-                    self.builtin_types.void
-                } else {
-                    f.ret_ty
-                };
+                let ret_ty = f.ret_ty;
 
                 let params = self
                     .scopes

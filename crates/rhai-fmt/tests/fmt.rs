@@ -112,6 +112,17 @@ fn format_unusual_comments() {
     );
 }
 
+/// Definitions are not formatted yet, make sure that they are at least left alone.
+#[test]
+fn format_definitions() {
+    for src in [
+        include_str!("../../../testdata/definitions/standard/__static__.d.rhai"),
+        include_str!("../../../testdata/definitions/custom/__static__.d.rhai"),
+    ] {
+        assert_eq!(rhai_fmt::format_source(src, Default::default()), src);
+    }
+}
+
 /// The lines that are different.
 fn diff(a: &str, b: &str) -> String {
     a.lines()

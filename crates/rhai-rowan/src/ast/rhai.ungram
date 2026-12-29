@@ -290,6 +290,7 @@ Type =
 | TypeObject
 | TypeArray
 | TypeTuple
+| TypeUnion
 | TypeUnknown
 
 TypeIdent = 'ident' TypeGenerics?
