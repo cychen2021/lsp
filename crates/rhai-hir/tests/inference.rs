@@ -393,3 +393,72 @@ fn recursive_aliases() {
     );
     hir.resolve_all();
 }
+
+/// The same as what the functions of Rhai pass to closures.
+#[test]
+fn closure_parameters() {
+    check(
+        &[STANDARD, BUILTIN, OPERATORS],
+        "
+let ints = [1, 2];
+let mapped = ints.map(|a, a_i| a + 1);
+let nested = [[1.5]].map(|b| b.map(|c| c));
+let filtered = ints.filter(|| { let d = this; true });
+ints.filter(|idx| { let e = this; true });
+ints.for_each(|f| { let g = this; });
+ints.reduce(|h, j, k| h + j, 0);
+['a'].sort(|l, m| l < m);
+map(ints, |n| n);
+ints.zip(['a'], |o, p, q| o);
+#{ x: 1, y: \"a\" }.filter(|r, s| true);
+#{ x: 1.5 }.filter(|t| { let u = this; true });
+#{}.filter(|v, w| true);
+let assigned = [1];
+assigned = assigned.map(|x| x);
+let variable = |y| y;
+ints.map(ints, |z| z);
+fn f(array) { array.map(|aa, ab| aa); }
+",
+        &[
+            ("a", "int"),
+            ("a_i", "int"),
+            ("mapped", "array"),
+            ("b", "[float]"),
+            ("c", "float"),
+            ("d", "int"),
+            ("e", "?"),
+            ("f", "int"),
+            ("g", "int"),
+            ("h", "?"),
+            ("j", "int"),
+            ("k", "int"),
+            ("l", "char"),
+            ("m", "char"),
+            ("n", "int"),
+            ("o", "int"),
+            ("p", "char"),
+            ("q", "int"),
+            ("r", "string"),
+            ("s", "int | string"),
+            ("t", "string"),
+            ("u", "float"),
+            ("v", "string"),
+            ("w", "?"),
+            ("x", "int"),
+            ("y", "?"),
+            ("z", "?"),
+            ("aa", "?"),
+            ("ab", "?"),
+        ],
+    );
+
+    // Functions of scripts have priority.
+    check(
+        &[STANDARD],
+        "
+fn map(f) { f.call(\"a\") }
+[1].map(|a| a);
+",
+        &[("a", "?")],
+    );
+}

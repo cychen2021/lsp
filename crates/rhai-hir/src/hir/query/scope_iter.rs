@@ -99,6 +99,15 @@ impl Hir {
 
         let mut after_symbol = false;
 
+        // Functions can use all global modules, but not the variables.
+        let imports = scope_data
+            .hoisted_symbols
+            .contains(&symbol)
+            .then(|| scope_data.symbols.iter().rev().copied())
+            .into_iter()
+            .flatten()
+            .filter(|&s| self[s].kind.is_import());
+
         scope_data
             .symbols
             .iter()
@@ -112,6 +121,7 @@ impl Hir {
                 !after_symbol
             })
             .copied()
+            .chain(imports)
             .chain(scope_data.hoisted_symbols.iter().copied())
     }
 
