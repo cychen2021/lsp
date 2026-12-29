@@ -1,5 +1,5 @@
 // A minimal LSP client for tests.
-import { spawn } from "node:child_process";
+import { fork, spawn } from "node:child_process";
 import path from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import fs from "node:fs";
@@ -56,11 +56,36 @@ function startStdio(onMessage) {
   };
 }
 
+/** Start the server of the VS Code extension, it uses IPC. */
+function startWasm(onMessage) {
+  const server = path.join(root, "editors/vscode/dist/server.js");
+  const child = fork(server, {
+    stdio: ["ignore", "ignore", process.env.RHAI_LOG ? "inherit" : "ignore", "ipc"],
+  });
+  child.on("message", onMessage);
+
+  const exited = new Promise((resolve, reject) => {
+    child.on("error", reject);
+    child.on("exit", resolve);
+  });
+  exited.catch(() => {});
+
+  return {
+    exited,
+    send: message => child.connected && child.send(message),
+    stop: () => child.kill(),
+  };
+}
+
+const startDefault =
+  process.env.RHAI_SERVER === "wasm" ? startWasm : startStdio;
+
 export class Client {
   #id = 0;
   #requests = new Map();
   #listeners = new Set();
   #server;
+  #config;
   /** The latest diagnostics of each document. */
   diagnostics = new Map();
   capabilities;
@@ -72,7 +97,8 @@ export class Client {
    */
   static async start(files, options = {}) {
     const client = new Client();
-    client.#server = await (options.start ?? startStdio)(m =>
+    client.#config = options.config ?? null;
+    client.#server = await (options.start ?? startDefault)(m =>
       client.#receive(m)
     );
 
@@ -80,12 +106,13 @@ export class Client {
 
     if (files && !rootUri) {
       client.dir = fs.mkdtempSync(path.join(os.tmpdir(), "rhai lsp-"));
+      const folder = path.join(client.dir, options.folder ?? "");
       for (const [name, content] of Object.entries(files)) {
-        const file = path.join(client.dir, name);
+        const file = path.join(folder, name);
         fs.mkdirSync(path.dirname(file), { recursive: true });
         fs.writeFileSync(file, content);
       }
-      rootUri = pathToFileURL(client.dir).href;
+      rootUri = pathToFileURL(folder).href;
     }
 
     client.rootUri = rootUri;
@@ -103,7 +130,7 @@ export class Client {
 
   #receive(message) {
     if (message.method === "workspace/configuration") {
-      const result = message.params.items.map(() => null);
+      const result = message.params.items.map(() => this.#config);
       this.#server.send({ jsonrpc: "2.0", id: message.id, result });
     } else if (message.method === "textDocument/publishDiagnostics") {
       this.diagnostics.set(message.params.uri, message.params.diagnostics);
@@ -146,6 +173,9 @@ export class Client {
   }
 
   uri(name) {
+    if (/^[a-z]+:/.test(name)) {
+      return name;
+    }
     return this.rootUri ? `${this.rootUri}/${name}` : `file:///${name}`;
   }
 

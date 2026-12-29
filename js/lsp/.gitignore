@@ -1,7 +1,4 @@
 dist
+pkg
 node_modules
-target
-**/.local*
 *.tgz
-yarn-error.log
-.yarn/cache

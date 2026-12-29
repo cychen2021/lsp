@@ -1,4 +1,4 @@
-import loadRhai from "../../../crates/rhai-wasm/Cargo.toml";
+import * as rhai from "../pkg/rhai_wasm";
 import { convertEnv, Environment } from "@rhaiscript/core";
 
 export interface RpcMessage {
@@ -18,35 +18,19 @@ export interface LspInterface {
 }
 
 export class RhaiLsp {
-  private static rhai: any | undefined;
-  private static initializing: boolean = false;
-
-  private constructor(private lspInner: any) {
-    if (!RhaiLsp.initializing) {
-      throw new Error(
-        `an instance of RhaiLsp can only be created by calling the "initialize" static method`
-      );
-    }
-  }
+  private constructor(private lspInner: rhai.RhaiWasmLsp) {}
 
   public static async initialize(
     env: Environment,
     lspInterface: LspInterface
   ): Promise<RhaiLsp> {
-    if (typeof RhaiLsp.rhai === "undefined") {
-      RhaiLsp.rhai = await loadRhai();
-    }
-    RhaiLsp.rhai.initialize();
+    rhai.initialize();
 
-    RhaiLsp.initializing = true;
-    const t = new RhaiLsp(
-      RhaiLsp.rhai.create_lsp(convertEnv(env), {
+    return new RhaiLsp(
+      rhai.create_lsp(convertEnv(env), {
         js_on_message: lspInterface.onMessage,
       })
     );
-    RhaiLsp.initializing = false;
-
-    return t;
   }
 
   public send(message: RpcMessage) {

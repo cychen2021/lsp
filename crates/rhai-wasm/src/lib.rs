@@ -1,27 +1,24 @@
 use environment::WasmEnvironment;
 use rhai_common::log::setup_stderr_logging;
-use serde::Serialize;
+use serde::{de::DeserializeOwned, de::Error, Serialize};
 use wasm_bindgen::prelude::*;
 
 mod environment;
 mod lsp;
 
-#[derive(Serialize)]
-struct Range {
-    start: u32,
-    end: u32,
+/// Convert values the same way as if they were sent as JSON.
+fn from_js<T: DeserializeOwned>(value: &JsValue) -> Result<T, serde_json::Error> {
+    let json = js_sys::JSON::stringify(value)
+        .ok()
+        .and_then(|s| s.as_string())
+        .ok_or_else(|| serde_json::Error::custom("not a valid JSON value"))?;
+
+    serde_json::from_str(&json)
 }
 
-#[derive(Serialize)]
-struct LintError {
-    #[serde(skip_serializing_if = "Option::is_none")]
-    range: Option<Range>,
-    error: String,
-}
-
-#[derive(Serialize)]
-struct LintResult {
-    errors: Vec<LintError>,
+fn to_js<T: Serialize>(value: &T) -> Result<JsValue, serde_json::Error> {
+    let json = serde_json::to_string(value)?;
+    js_sys::JSON::parse(&json).map_err(|_| serde_json::Error::custom("invalid JSON"))
 }
 
 #[wasm_bindgen]

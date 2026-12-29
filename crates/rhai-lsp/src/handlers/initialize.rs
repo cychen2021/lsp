@@ -11,8 +11,8 @@ use lsp_types::{
     HoverProviderCapability, InitializedParams, OneOf, RenameOptions, SemanticTokensFullOptions,
     SemanticTokensLegend, SemanticTokensOptions, SemanticTokensServerCapabilities,
     ServerCapabilities, ServerInfo, SignatureHelpOptions, TextDocumentSyncCapability,
-    TextDocumentSyncKind, WorkDoneProgressOptions, WorkspaceFoldersServerCapabilities,
-    WorkspaceServerCapabilities,
+    TextDocumentSyncKind, WorkDoneProgressOptions, WorkspaceFolder,
+    WorkspaceFoldersServerCapabilities, WorkspaceServerCapabilities,
 };
 use lsp_types::{InitializeParams, InitializeResult};
 use rhai_common::environment::Environment;
@@ -34,7 +34,16 @@ pub async fn initialize<E: Environment>(
         }
     }
 
-    if let Some(workspaces) = p.workspace_folders {
+    // Some clients do not support multiple folders.
+    #[allow(deprecated)]
+    let root = p.root_uri.map(|uri| {
+        vec![WorkspaceFolder {
+            name: uri.to_string(),
+            uri,
+        }]
+    });
+
+    if let Some(workspaces) = p.workspace_folders.or(root) {
         let mut wss = context.workspaces.write().await;
 
         for workspace in workspaces {

@@ -1,32 +1,59 @@
-- [Rhai LSP](#rhai-lsp)
-  - [Requirements](#requirements)
-  - [Project Structure](#project-structure)
-    - [`crates/rhai-rowan`](#cratesrowan)
-    - [`crates/rhai-lsp`](#crateslsp)
-    - [`crates/rhai-sourcegen`](#cratessourcegen)
-    - [`editors/vscode`](#editorsvscode)
-  - [Tests](#tests)
-  - [Benchmarks](#benchmarks)
-  - [Profiling](#profiling)
-  - [Contributing](#contributing)
-    - [Development Process](#development-process)
-      - [Building and Installing the VSCode Extension](#building-and-installing-the-vscode-extension)
-      - [Building the Rhai CLI](#building-the-rhai-cli)
-      - [Debugging the Language Server](#debugging-the-language-server)
-      - [Building the VSCode Extension](#building-the-vscode-extension)
-        - [Requirements](#requirements-1)
-        - [Build Steps](#build-steps)
 
 # Rhai LSP
 
-Experimental Rhai LSP Server and IDE support.
+Language server and VS Code extension for [Rhai](https://rhai.rs) scripts and definition files (`.d.rhai`).
 
-It's incomplete and not recommended for general use yet, everything can be subject to changes.
+It supports the syntax of Rhai 1.28, except for custom syntax. The main features are completion, hover, signature help, go to definition, references, renaming, formatting, document symbols, and semantic highlighting.
+
+## VS Code extension
+
+One command builds the language server to WebAssembly in release mode, and packages it with the extension:
+
+```sh
+npm run vsix
+```
+
+The result is `editors/vscode/rhai.vsix`, it works on every platform:
+
+```sh
+code --install-extension editors/vscode/rhai.vsix --force
+```
+
+You need stable [Rust](https://rustup.rs/) with the WebAssembly target (`rustup target add wasm32-unknown-unknown`) and [Node.js](https://nodejs.org) 20 or later. The matching version of `wasm-bindgen` is installed to `target/tools` by the first build, this takes some minutes.
+
+### Functions of your application
+
+The server only knows functions that are in scripts or definition files. It loads all `.rhai` files in the workspace. Generate definitions for everything that is registered in your engine, including the standard library, with the `metadata` and `internals` features of Rhai:
+
+```rust
+engine
+    .definitions()
+    .with_headers(true)
+    .write_to_dir("definitions")?;
+```
+
+Otherwise functions such as `print` are reported as unresolved. Use a `Rhai.toml` in the root of the workspace to choose the files:
+
+```toml
+[source]
+include = ["scripts/**/*.rhai", "definitions/*.d.rhai"]
+exclude = ["scripts/old/**"]
+```
+
+### Native executable
+
+The extension can also use a native `rhai` executable, for example to debug the server:
+
+```sh
+cargo install --path crates/rhai-cli
+```
+
+Then set `"rhai.executable.bundled": false`. The executable is searched in the `PATH`, or set `"rhai.executable.path"`. Other editors can start the server with `rhai lsp stdio`.
 
 ## Requirements
 
-- Stable Rust toolchain is required (e.g. via [rustup](https://rustup.rs/))
-- ... other required tools are described in the appropriate sections
+- Stable Rust toolchain (e.g. via [rustup](https://rustup.rs/))
+- Node.js 20 or later for the extension and the tests of the server
 
 ## Project Structure
 
@@ -40,7 +67,7 @@ The high-level syntax ([ungrammar](https://rust-analyzer.github.io/blog/2020/10/
 
 The LSP server implementation backed up by [lsp-async-stub](https://github.com/tamasfe/taplo/tree/master/crates/lsp-async-stub).
 
-It can be compiled to WASM only right now, but native binaries with stdio or TCP communication can be easily implemented.
+It is used by the `rhai` executable ([`crates/rhai-cli`](crates/rhai-cli)), and compiled to WebAssembly for the extension ([`crates/rhai-wasm`](crates/rhai-wasm)).
 
 ### [`crates/sourcegen`](crates/rhai-sourcegen)
 
@@ -48,11 +75,13 @@ Crate for source generation.
 
 Currently only some node types and helper macros are generated from the ungrammar definition. Later the AST will also be generated from it.
 
-### [`editors/vscode`](ide/vscode)
+### [`js`](js)
 
-VS Code extension that uses the LSP.
+JavaScript packages for the WebAssembly server.
 
-If all the tools are available from the [Requirements](#requirements), it can be built and installed with `task ide:vscode:dev`.
+### [`editors/vscode`](editors/vscode)
+
+The VS Code extension, it bundles the WebAssembly server.
 
 ## Tests
 
@@ -65,6 +94,15 @@ The [differential tests](crates/rhai-rowan/tests/differential.rs) run the same s
 ```sh
 DIFFERENTIAL_SEED=1234 DIFFERENTIAL_ITERATIONS=1000000 cargo test --release -p rhai-rowan --test differential
 ```
+
+The [LSP tests](tests/lsp) are sessions with the actual servers, both have to pass the same tests:
+
+```sh
+cargo build -p rhai-cli && node tests/lsp/run.mjs stdio
+npm ci && npm run build && node tests/lsp/run.mjs wasm
+```
+
+`node --test tests/grammar.test.mjs` tests the TextMate grammar.
 
 ## Benchmarks
 
@@ -88,70 +126,6 @@ The documentation is still pretty much WIP (as everything else). All contributio
 
 ### Development Process
 
-Currently the following steps are used to develop the project via vscode:
-
-#### Building the Rhai CLI
-
-```sh
-cargo install --path crates/rhai-cli --debug
-```
-
-This will build and install the `rhai` executable globally that the vscode extension can also use.
-
-#### Debugging the Language Server
-
-The debugging process can consist of either strategically placed `tracing::info` statements that are visible in the VSCode debug console under `Rhai LSP`, or attaching a debugger to the running `rhai` process via [LLDB VSCode](https://marketplace.visualstudio.com/items?itemName=lanza.lldb-vscode). Both approaches deemed sufficient so far.
-
-#### Building the VSCode Extension
-
-The vscode extension relies on rhai-lsp compiled to WebAssembly via [`rhai-wasm`](./crates/rhai-wasm). There are several related [js libraries](./js) that are built on top of it.
-
-##### Requirements
-
-- The usual Rust tools along with the `wasm32-unknown-unknown` target, (`rustup target add wasm32-unknown-unknown`).
-- NodeJs with proper PATH variables set up.
-- Yarn (`npm i -g yarn`)
-- vsce (`npm i -g vsce`)
-
-##### Build Steps
-
-You'll need to build all local js libraries in dependency order:
-
-First the core js library with common utilities:
-
-```sh
-# from js/core
-
-yarn install --force
-yarn build
-```
-
-Then the LSP wrapper, it will also build the WASM library:
-
-```sh
-# from js/lsp
-
-yarn install --force
-yarn build
-```
-
-Finally the extension itself:
-
-```sh
-# from editors/vscode
-
-yarn install --force
-vsce package --no-yarn
-```
-
-Then you can use vscode to install the packaged extension via the UI or the following command:
-
-```sh
-code --install-extension rhai-0.0.0.vsix --force
-```
-
-After this the Rhai extension will be available in vscode.
-
-If you modify any of the packages, unfortunately you will have to build all dependent packages manually, e.g. if you modify `js/core`, you will have to repeat all the above steps.
-
-Unless you wish to develop any of the javascript parts (the libraries or the extension itself), instead of rebuilding the extension, it is enough to install the Rhai CLI, and setting `"rhai.executable.bundled": false` in vscode. This way the extension will use the language server from the `rhai` executable which is easier to debug, rebuild and develop in general.
+- `npm run build` builds everything for the extension, `npm run package` also creates the `.vsix`.
+- `RHAI_LOG=1` shows the logs of the server in the LSP tests.
+- The easiest way to work on the server is the native executable, see [above](#native-executable). Logs are visible in the `Rhai` output of VS Code, set `RUST_LOG=debug` in `rhai.executable.environment` for more. Use `Rhai: Restart Language Server` after you built it again.

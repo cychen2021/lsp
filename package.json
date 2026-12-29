@@ -1,0 +1,20 @@
+{
+  "name": "rhai-lsp-workspace",
+  "private": true,
+  "description": "JavaScript packages and editor extensions of the Rhai language server.",
+  "workspaces": [
+    "js/core",
+    "js/lsp",
+    "editors/vscode"
+  ],
+  "scripts": {
+    "vsix": "npm ci --no-audit --no-fund && npm run package",
+    "package": "npm run build && npm run package -w editors/vscode",
+    "build": "npm run build -w js/core && npm run build -w js/lsp && npm run build -w editors/vscode",
+    "test": "node --test tests/grammar.test.mjs && npm run test:lsp",
+    "test:lsp": "node tests/lsp/run.mjs wasm"
+  },
+  "engines": {
+    "node": ">=20"
+  }
+}

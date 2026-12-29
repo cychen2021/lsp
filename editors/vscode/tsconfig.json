@@ -1,13 +1,16 @@
 {
   "compilerOptions": {
-    "target": "es2019",
-    "lib": ["ES2019"],
-    "sourceMap": false,
-    "rootDir": "src",
-    "moduleResolution": "node",
+    "target": "es2022",
+    "lib": ["ES2022"],
     "module": "ESNext",
-    "allowSyntheticDefaultImports": true,
-    "strict": false
+    "moduleResolution": "bundler",
+    "types": ["node"],
+    "declaration": true,
+    "outDir": "dist",
+    "noEmit": true,
+    "allowJs": false,
+    "skipLibCheck": true,
+    "strict": true
   },
-  "exclude": ["node_modules"]
+  "include": ["src"]
 }

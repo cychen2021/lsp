@@ -1,161 +1,102 @@
 import * as vscode from "vscode";
-import * as node from "vscode-languageclient/node";
-import { Middleware, ProvideCodeLensesSignature } from "vscode-languageclient/node";
+import {
+  type Executable,
+  LanguageClient,
+  type LanguageClientOptions,
+  type NodeModule,
+  type ServerOptions,
+  TransportKind,
+} from "vscode-languageclient/node";
 import which from "which";
 import { getOutput } from "./util";
 
-export async function createClient(context: vscode.ExtensionContext) {
-  const out = getOutput();
+export function createClient(context: vscode.ExtensionContext): LanguageClient {
+  const config = vscode.workspace.getConfiguration("rhai");
+  const run: ServerOptions = config.get("executable.bundled", true)
+    ? bundledServer(context, config)
+    : nativeServer(config);
 
-  const bundled = !!vscode.workspace
-    .getConfiguration()
-    .get("rhai.executable.bundled");
-
-  let serverOpts: node.ServerOptions;
-  if (bundled) {
-    const rhaiPath = vscode.Uri.joinPath(
-      context.extensionUri,
-      "dist/server.js"
-    ).fsPath;
-
-    const run: node.NodeModule = {
-      module: rhaiPath,
-      transport: node.TransportKind.ipc,
-      options: {
-        env:
-          vscode.workspace
-            .getConfiguration()
-            .get("rhai.executable.environment") ?? undefined,
-      },
-    };
-
-    serverOpts = {
-      run,
-      debug: run,
-    };
-  } else {
-    const rhaiPath =
-      vscode.workspace.getConfiguration().get("rhai.executable.path") ??
-      which.sync("rhai", { nothrow: true });
-
-    if (typeof rhaiPath !== "string") {
-      out.appendLine("failed to locate rhai executable");
-      throw new Error("failed to locate rhai executable");
-    }
-
-    let extraArgs = vscode.workspace
-      .getConfiguration()
-      .get("rhai.executable.extraArgs");
-
-    if (!Array.isArray(extraArgs)) {
-      extraArgs = [];
-    }
-
-    const args: string[] = (extraArgs as any[]).filter(
-      a => typeof a === "string"
-    );
-
-    const run: node.Executable = {
-      command: rhaiPath,
-      args: ["lsp", "stdio", ...args],
-      options: {
-        env:
-          vscode.workspace
-            .getConfiguration()
-            .get("rhai.executable.environment") ?? undefined,
-      },
-    };
-
-    serverOpts = {
-      run,
-      debug: run,
-    };
-  }
-
-  return new node.LanguageClient(
-    "rhaiLsp",
+  return new LanguageClient(
+    "rhai",
     "Rhai Language Server",
-    serverOpts,
-    await clientOpts(context)
+    run,
+    clientOptions()
   );
 }
 
-async function clientOpts(context: vscode.ExtensionContext): Promise<any> {
-  await vscode.workspace.fs.createDirectory(context.globalStorageUri);
-
+/** The WebAssembly server that is part of the extension. */
+function bundledServer(
+  context: vscode.ExtensionContext,
+  config: vscode.WorkspaceConfiguration
+): NodeModule {
   return {
-    documentSelector: [{ scheme: "file", language: "rhai" }],
-    initializationOptions: {
-      configuration: vscode.workspace.getConfiguration().get("rhai"),
-    },
-    synchronize: {
-      configurationSection: "rhai",
-      fileEvents: [vscode.workspace.createFileSystemWatcher("**/*.rhai")],
-    },
-    middleware: new ClientMiddleware(),
+    module: context.asAbsolutePath("dist/server.js"),
+    transport: TransportKind.ipc,
+    options: { env: environment(config) },
   };
 }
 
-class ClientMiddleware implements Middleware {
-  // Mostly taken from a PowerShell extension (https://github.com/microsoft/vscode-languageserver-node/issues/495#issuecomment-519109203)
-  public provideCodeLenses(
-    doc: vscode.TextDocument,
-    token: vscode.CancellationToken,
-    next: ProvideCodeLensesSignature
-  ): vscode.ProviderResult<Array<vscode.CodeLens>> {
-    const resolvedCodeLenses = next(doc, token);
-    const fixCodeLens = (codeLensToFix: vscode.CodeLens): vscode.CodeLens => {
-      if (codeLensToFix.command?.command === "editor.action.showReferences") {
-        const oldArgs = codeLensToFix.command.arguments;
+function nativeServer(config: vscode.WorkspaceConfiguration): Executable {
+  const command =
+    config.get<string | null>("executable.path") ||
+    which.sync("rhai", { nothrow: true });
 
-        // Our JSON objects don't get handled correctly by
-        // VS Code's built in editor.action.showReferences
-        // command so we need to convert them into the
-        // appropriate types to send them as command
-        // arguments.
-
-        codeLensToFix.command.arguments = [
-          vscode.Uri.parse(oldArgs[0]),
-          new vscode.Position(oldArgs[1].line, oldArgs[1].character),
-          oldArgs[2].map(position => {
-            return new vscode.Location(
-              vscode.Uri.parse(position.uri),
-              new vscode.Range(
-                position.range.start.line,
-                position.range.start.character,
-                position.range.end.line,
-                position.range.end.character
-              )
-            );
-          }),
-        ];
-      }
-
-      return codeLensToFix;
-    };
-
-    if (isThenable<Array<vscode.CodeLens>>(resolvedCodeLenses)) {
-      return resolvedCodeLenses.then(r => r.map(fixCodeLens));
-    } else if (is<Array<vscode.CodeLens>>(resolvedCodeLenses)) {
-      return resolvedCodeLenses.map(fixCodeLens);
-    }
-
-    return resolvedCodeLenses;
+  if (!command) {
+    throw new Error(
+      "the `rhai` executable was not found, install it or set `rhai.executable.path`"
+    );
   }
+
+  const args = config.get<string[] | null>("executable.extraArgs") ?? [];
+
+  return {
+    command,
+    args: ["lsp", "stdio", ...args],
+    options: { env: environment(config) },
+  };
 }
 
-function isThenable<T>(obj: any): obj is Thenable<T> {
+/** The client adds the variables of the editor to these. */
+function environment(
+  config: vscode.WorkspaceConfiguration
+): Record<string, string> | undefined {
   return (
-    typeof obj !== "undefined" &&
-    obj !== null &&
-    typeof obj.then !== "undefined"
+    config.get<Record<string, string> | null>("executable.environment") ??
+    undefined
   );
 }
 
-function is<T>(obj: any): obj is T {
-  return (
-    typeof obj !== "undefined" &&
-    obj !== null &&
-    typeof obj.then === "undefined"
-  );
+function clientOptions(): LanguageClientOptions {
+  return {
+    documentSelector: [
+      { scheme: "file", language: "rhai" },
+      { scheme: "untitled", language: "rhai" },
+    ],
+    outputChannel: getOutput(),
+    middleware: {
+      async provideCompletionItem(document, position, context, token, next) {
+        const result = await next(document, position, context, token);
+        const items = Array.isArray(result) ? result : result?.items ?? [];
+
+        // It does not open on its own if the parentheses are inserted.
+        for (const item of items) {
+          if (
+            item.insertText instanceof vscode.SnippetString &&
+            item.insertText.value.endsWith("($0)")
+          ) {
+            item.command = {
+              title: "Trigger Parameter Hints",
+              command: "editor.action.triggerParameterHints",
+            };
+          }
+        }
+
+        return result;
+      },
+    },
+    synchronize: {
+      configurationSection: "rhai",
+      fileEvents: vscode.workspace.createFileSystemWatcher("**/*.rhai"),
+    },
+  };
 }

@@ -47,7 +47,7 @@ export interface Environment {
   /**
    * Turn an URL into a file path.
    */
-  urlToFilePath: (url: string) => string;
+  urlToFilePath: (url: string) => string | undefined;
   /**
    * Return whether a path is a directory.
    */
