@@ -101,6 +101,17 @@ fn format_preserves_scripts() {
     assert!(failures.is_empty(), "{}", failures.join("\n\n"));
 }
 
+/// Only the statement with a comment that we cannot handle is left as it was.
+#[test]
+fn format_unusual_comments() {
+    let src = "let  a = 1;\nfn  foo(a) {\nlet  b = 2;\nbar(1 /* one */,  2 /* two */ , /* three */);\nlet  c = 3; }\n";
+    let formatted = rhai_fmt::format_source(src, Default::default());
+    assert_eq!(
+        formatted,
+        "let a = 1;\nfn foo(a) {\n  let b = 2;\n  bar(1 /* one */,  2 /* two */ , /* three */);\n  let c = 3;\n}\n"
+    );
+}
+
 /// The lines that are different.
 fn diff(a: &str, b: &str) -> String {
     a.lines()

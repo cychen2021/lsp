@@ -1,4 +1,5 @@
 use criterion::{black_box, criterion_group, criterion_main, Criterion, Throughput};
+#[cfg(unix)]
 use pprof::criterion::{Output, PProfProfiler};
 use rhai_rowan::parser::{Parse, Parser};
 
@@ -21,9 +22,19 @@ fn bench(c: &mut Criterion) {
     g.finish();
 }
 
+#[cfg(unix)]
+fn config() -> Criterion {
+    Criterion::default().with_profiler(PProfProfiler::new(100, Output::Flamegraph(None)))
+}
+
+#[cfg(not(unix))]
+fn config() -> Criterion {
+    Criterion::default()
+}
+
 criterion_group!(
     name = benches;
-    config = Criterion::default().with_profiler(PProfProfiler::new(100, Output::Flamegraph(None)));
+    config = config();
     targets = bench
 );
 criterion_main!(benches);

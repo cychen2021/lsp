@@ -282,7 +282,7 @@ impl<S: Write> Formatter<S> {
                 self.add_standalone_comments_before(&arm.syntax())?;
 
                 if arm.discard_token().is_some() {
-                    self.word("_ ")?;
+                    self.word("_")?;
                 } else if let Some(pat) = arm.pattern_expr() {
                     self.fmt_expr(pat)?;
                 }

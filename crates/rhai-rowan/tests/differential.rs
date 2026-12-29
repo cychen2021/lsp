@@ -155,7 +155,8 @@ fn mutated_scripts() {
         |name: &str, default: u64| std::env::var(name).map_or(default, |v| v.parse().unwrap());
 
     // Xorshift, we need no better randomness than this.
-    let mut state = env("DIFFERENTIAL_SEED", 0x2545_F491_4F6C_DD1D);
+    // The state must never be 0.
+    let mut state = env("DIFFERENTIAL_SEED", 0x2545_F491_4F6C_DD1D).max(1);
     let mut random = move |max: usize| {
         state ^= state << 13;
         state ^= state >> 7;

@@ -33,7 +33,7 @@ pub mod options;
 
 pub use options::Options;
 use rhai_rowan::{
-    ast::{AstNode, Item, Rhai},
+    ast::{AstNode, Item, Rhai, RhaiDef},
     parser::Parser,
     syntax::{
         SyntaxElement,
@@ -57,7 +57,7 @@ pub fn format_syntax(cst: impl Into<SyntaxElement>, options: Options) -> String 
     let formatted = format_element(element.clone(), &options, &HashSet::new());
 
     let root = match element {
-        SyntaxElement::Node(node) if Rhai::can_cast(&node) => node,
+        SyntaxElement::Node(node) if Rhai::can_cast(&node) || RhaiDef::can_cast(&node) => node,
         _ => return formatted,
     };
 
@@ -65,19 +65,8 @@ pub fn format_syntax(cst: impl Into<SyntaxElement>, options: Options) -> String 
         return formatted;
     }
 
-    // The innermost statements are first, so that as little as possible is left unformatted.
-    let mut items = root
-        .descendants()
-        .filter(Item::can_cast)
-        .collect::<Vec<_>>();
-    items.reverse();
-
     let mut verbatim = HashSet::new();
-    for item in items {
-        if !is_preserved(&item, &format_element(item.clone(), &options, &verbatim)) {
-            verbatim.insert(item.text_range());
-        }
-    }
+    collect_verbatim(&root, &options, &mut verbatim);
 
     let formatted = format_element(root.clone(), &options, &verbatim);
 
@@ -86,6 +75,30 @@ pub fn format_syntax(cst: impl Into<SyntaxElement>, options: Options) -> String 
     } else {
         tracing::warn!("the source could not be formatted without losing parts of it");
         root.to_string()
+    }
+}
+
+/// Collect the statements inside the node that cannot be formatted.
+///
+/// The innermost ones are preferred so that as little as possible is left unformatted.
+fn collect_verbatim(node: &SyntaxNode, options: &Options, verbatim: &mut HashSet<TextRange>) {
+    for child in node.children() {
+        if !Item::can_cast(&child) {
+            collect_verbatim(&child, options, verbatim);
+            continue;
+        }
+
+        let is_preserved = |verbatim: &HashSet<TextRange>| {
+            is_preserved(&child, &format_element(child.clone(), options, verbatim))
+        };
+
+        if !is_preserved(verbatim) {
+            collect_verbatim(&child, options, verbatim);
+
+            if !is_preserved(verbatim) {
+                verbatim.insert(child.text_range());
+            }
+        }
     }
 }
 
@@ -116,7 +129,13 @@ fn format_element(
 
 /// Whether everything is still there after formatting.
 fn is_preserved(original: &SyntaxNode, formatted: &str) -> bool {
-    let formatted = Parser::new(formatted).parse_script().into_syntax();
+    let parser = Parser::new(formatted);
+    let formatted = if RhaiDef::can_cast(original) {
+        parser.parse_def()
+    } else {
+        parser.parse_script()
+    }
+    .into_syntax();
     significant_tokens(original).eq(significant_tokens(&formatted))
 }
 

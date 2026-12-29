@@ -46,5 +46,5 @@ switch x {
   1 | 2 | 3 => { x = 1 },
   4..10 => x = 2,
   "a" if x > 1 => (),
-  _  => throw "error",
+  _ => throw "error",
 }

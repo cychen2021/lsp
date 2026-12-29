@@ -1711,7 +1711,6 @@ dependencies = [
  "indexmap 1.9.3",
  "insta",
  "itertools",
- "pprof",
  "pulldown-cmark",
  "rhai-rowan",
  "slotmap",
