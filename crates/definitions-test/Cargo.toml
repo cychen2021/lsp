@@ -1,0 +1,16 @@
+[package]
+name = "definitions-test"
+version = "0.1.0"
+edition = "2021"
+publish = false
+
+[dev-dependencies]
+rhai = { version = "1.28.0", features = ["metadata", "internals"] }
+rhai-rowan = { version = "0.1.0", path = "../rhai-rowan" }
+
+[profile.dev]
+debug = "line-tables-only"
+
+# This is not a member of the main workspace, because the `metadata` feature
+# changes where doc comments are allowed, it would affect all the other tests as well.
+[workspace]

@@ -458,11 +458,11 @@ pub enum SyntaxKind {
     TYPE_OBJECT,
     TYPE_ARRAY,
     TYPE_TUPLE,
+    TYPE_UNION,
     TYPE_UNKNOWN,
     TYPE_GENERICS,
     TYPE_OBJECT_FIELD,
     TYPED_PARAM,
-    TYPE_UNION,
     // endregion
 
     // A marker to safely cast between u16 and syntax kinds.
@@ -632,6 +632,17 @@ impl<'source> Lexer<'source> {
 
     pub(crate) fn slice(&self) -> &'source str {
         self.lexer.slice()
+    }
+
+    pub(crate) fn source(&self) -> &'source str {
+        self.lexer.source()
+    }
+
+    /// Continue from the given offset.
+    pub(crate) fn seek(&mut self, offset: usize) {
+        self.peeked = None;
+        self.lexer = SyntaxKind::lexer(self.lexer.source());
+        self.lexer.bump(offset);
     }
 
     pub(crate) fn remainder(&self) -> &'source str {

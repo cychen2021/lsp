@@ -30,6 +30,18 @@ jobs:
       - uses: Swatinem/rust-cache@v2
       - run: cargo test --workspace --locked
 
+  # Generates definition files with the actual engine.
+  definitions:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: rustup toolchain install stable --profile minimal && rustup default stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: crates/definitions-test
+      - run: cargo test --locked
+        working-directory: crates/definitions-test
+
   lint:
     runs-on: ubuntu-latest
     steps:
