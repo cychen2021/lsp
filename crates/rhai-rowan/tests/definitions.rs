@@ -41,6 +41,10 @@ fn generated() {
 fn errors_are_still_reported() {
     for src in [
         "module; fn foo(a: int b: int);",
+        "module; fn foo(a: int b);",
+        "module; fn foo() -> int int;",
+        "module; let x: int = 5;",
+        "module; const x: Foo = 5;",
         "module; fn foo(a);",
         "module; fn (a: int);",
         "module; fn foo(a: int) const a: int;",

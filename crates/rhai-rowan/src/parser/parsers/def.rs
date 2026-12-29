@@ -549,6 +549,7 @@ fn parse_type_annotation(ctx: &mut Context, position: TypePosition) {
         match raw_type_len(rest, position) {
             Some(0) if position == TypePosition::Return => return,
             Some(0) => {}
+            Some(len) if is_mistake(&rest[..len]) => {}
             Some(len) => {
                 ctx.start_node(TYPE);
                 ctx.start_node(TYPE_IDENT);
@@ -589,6 +590,18 @@ fn is_regular_type(text: &str, position: TypePosition) -> bool {
         }
         _ => false,
     }
+}
+
+/// Whether the text is most likely a mistake in a handwritten definition,
+/// e.g. `int = 5` or `int b`, and not the name of a Rust type.
+fn is_mistake(text: &str) -> bool {
+    let mut words = text.split_whitespace();
+
+    matches!(
+        words.next(),
+        Some("int" | "float" | "bool" | "char" | "string" | "String" | "array" | "map" | "blob")
+    ) && words.next().is_some()
+        || text.contains(" =")
 }
 
 /// Whether the text is what can be expected after `)`.
