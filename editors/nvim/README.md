@@ -17,6 +17,19 @@ Then add this directory to the `runtimepath`, for example with [lazy.nvim](https
 { dir = "/path/to/lsp/editors/nvim", name = "rhai.nvim", lazy = false }
 ```
 
+## Rainbow identifiers
+
+Every variable, parameter and property name can get its own color. This works
+for every language whose server sends semantic tokens, not only Rhai. It is off
+by default.
+
+```lua
+vim.g.rainbow_identifiers = true
+vim.keymap.set("n", "<Leader>r", "<Cmd>RainbowIdentifiers<CR>")
+```
+
+`:RainbowIdentifiers` turns it on and off.
+
 ## Settings
 
 The settings of the server are the ones of the VS Code extension:
