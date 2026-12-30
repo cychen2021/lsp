@@ -1,7 +1,7 @@
-use crate::{world::Document, World};
+use crate::World;
 use lsp_async_stub::{
     rpc::Error,
-    util::{relative_range, LspExt, Mapper, Position},
+    util::{relative_range, LspExt, Mapper},
     Context, Params,
 };
 use lsp_types::{
@@ -64,9 +64,7 @@ async fn tokens<E: Environment>(
 
     let syntax = doc.parse.clone_syntax();
 
-    let range = range.map_or(syntax.text_range(), |range| {
-        text_range(doc, range, syntax.text_range())
-    });
+    let range = range.map_or(syntax.text_range(), |range| doc.text_range(range));
 
     let mut builder = SemanticTokensBuilder::new(&doc.mapper);
     collect_tokens(&ws.hir, source, &syntax, range, &mut builder);
@@ -75,18 +73,6 @@ async fn tokens<E: Environment>(
         result_id: None,
         data: builder.finish(),
     }))
-}
-
-/// Positions outside of the document are at the end.
-fn text_range(doc: &Document, range: lsp_types::Range, document: TextRange) -> TextRange {
-    let offset = |position| {
-        doc.mapper
-            .offset(Position::from_lsp(position))
-            .map_or(document.end(), |offset| offset.min(document.end()))
-    };
-
-    let start = offset(range.start);
-    TextRange::new(start, offset(range.end).max(start))
 }
 
 /// Only names are included, the grammar is enough for everything else.

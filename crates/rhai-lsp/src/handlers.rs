@@ -49,6 +49,9 @@ pub(crate) use semantic_tokens::*;
 mod debug;
 pub(crate) use debug::*;
 
+mod inlay_hints;
+pub(crate) use inlay_hints::*;
+
 mod formatting;
 pub(crate) use formatting::*;
 

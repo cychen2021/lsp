@@ -6,7 +6,10 @@ use crate::{
 };
 use anyhow::anyhow;
 use arc_swap::ArcSwap;
-use lsp_async_stub::{rpc, util::Mapper};
+use lsp_async_stub::{
+    rpc,
+    util::{LspExt, Mapper, Position},
+};
 use lsp_types::Url;
 use once_cell::sync::Lazy;
 use rhai_common::{
@@ -18,8 +21,13 @@ use rhai_hir::{ty::Type, Hir};
 use rhai_rowan::{
     parser::{Operator, Parse, Parser},
     util::{is_rhai_def, is_valid_ident},
+    TextRange,
 };
-use std::{collections::HashSet, sync::Arc, time::Duration};
+use std::{
+    collections::HashSet,
+    sync::{atomic::AtomicBool, Arc},
+    time::Duration,
+};
 use tokio::sync::RwLock as AsyncRwLock;
 
 pub static DEFAULT_WORKSPACE_URL: Lazy<Url> = Lazy::new(|| Url::parse("root:///").unwrap());
@@ -28,6 +36,8 @@ pub type World<E> = Arc<WorldState<E>>;
 
 pub struct WorldState<E: Environment> {
     pub(crate) init_config: ArcSwap<InitConfig>,
+    /// Whether the client supports `workspace/inlayHint/refresh`.
+    pub(crate) can_refresh_inlay_hints: AtomicBool,
     pub(crate) env: E,
     pub(crate) workspaces: AsyncRwLock<Workspaces<E>>,
     pub(crate) all_diagnostics_debouncer: Debouncer<E>,
@@ -44,6 +54,7 @@ impl<E: Environment> WorldState<E> {
 
         Self {
             init_config: Default::default(),
+            can_refresh_inlay_hints: AtomicBool::new(false),
             all_diagnostics_debouncer: Debouncer::new(Duration::from_secs(1), env.clone()),
             env,
             workspaces: AsyncRwLock::new(ws),
@@ -151,6 +162,20 @@ impl Document {
     /// Whether it is a part of the server, and not a file of the user.
     pub(crate) fn is_standard(&self) -> bool {
         self.uri.scheme() == standard::URL_SCHEME
+    }
+
+    /// Positions outside of the document are at the end.
+    pub(crate) fn text_range(&self, range: lsp_types::Range) -> TextRange {
+        let document = self.parse.clone_syntax().text_range();
+
+        let offset = |position| {
+            self.mapper
+                .offset(Position::from_lsp(position))
+                .map_or(document.end(), |offset| offset.min(document.end()))
+        };
+
+        let start = offset(range.start);
+        TextRange::new(start, offset(range.end).max(start))
     }
 }
 

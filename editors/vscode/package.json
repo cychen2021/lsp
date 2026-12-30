@@ -99,6 +99,36 @@
           "description": "Set whether to include all available information in the HIR dump.",
           "default": true
         },
+        "rhai.inlayHints.variableTypes": {
+          "type": "boolean",
+          "scope": "resource",
+          "description": "Show the types of variables. Types that are not known are never shown.",
+          "default": true
+        },
+        "rhai.inlayHints.closureParameterTypes": {
+          "type": "boolean",
+          "scope": "resource",
+          "description": "Show the types of the parameters of closures.",
+          "default": true
+        },
+        "rhai.inlayHints.returnTypes": {
+          "type": "boolean",
+          "scope": "resource",
+          "description": "Show the types that functions return.",
+          "default": true
+        },
+        "rhai.inlayHints.parameterNames": {
+          "type": "boolean",
+          "scope": "resource",
+          "description": "Show the names of parameters in calls.",
+          "default": false
+        },
+        "rhai.inlayHints.chainedCalls": {
+          "type": "boolean",
+          "scope": "resource",
+          "description": "Show the types at the end of each line if method calls are on separate lines.",
+          "default": false
+        },
         "rhai.standardLibrary": {
           "type": "boolean",
           "scope": "resource",

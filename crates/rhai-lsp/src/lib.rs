@@ -44,6 +44,7 @@ pub fn create_server<E: Environment>() -> Server<World<E>> {
         .on_request::<request::SignatureHelpRequest, _>(handlers::signature_help)
         .on_request::<request::PrepareRenameRequest, _>(handlers::prepare_rename)
         .on_request::<request::Rename, _>(handlers::rename)
+        .on_request::<request::InlayHintRequest, _>(handlers::inlay_hints)
         .on_request::<request::Formatting, _>(handlers::format)
         .on_notification::<notification::Initialized, _>(handlers::initialized)
         .on_notification::<notification::DidOpenTextDocument, _>(handlers::document_open)
