@@ -1,4 +1,7 @@
-use crate::world::{Document, World};
+use crate::{
+    handlers::refresh_inlay_hints,
+    world::{Document, World},
+};
 use lsp_async_stub::{util::LspExt, Context, RequestWriter};
 use lsp_types::{
     notification, Diagnostic, DiagnosticRelatedInformation, DiagnosticSeverity, Location,
@@ -24,6 +27,12 @@ pub(crate) async fn publish_all_diagnostics<E: Environment>(context: Context<Wor
             .clone()
             .spawn_local(publish_diagnostics(context.clone(), doc_url));
     }
+
+    // This is called after everything that can affect other documents.
+    context
+        .env
+        .clone()
+        .spawn_local(refresh_inlay_hints(context.clone()));
 }
 
 #[tracing::instrument(skip_all)]

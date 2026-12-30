@@ -16,7 +16,7 @@ use lsp_types::{
 };
 use lsp_types::{InitializeParams, InitializeResult};
 use rhai_common::environment::Environment;
-use std::sync::Arc;
+use std::sync::{atomic::Ordering, Arc};
 
 #[tracing::instrument(skip_all)]
 pub async fn initialize<E: Environment>(
@@ -33,6 +33,15 @@ pub async fn initialize<E: Environment>(
             }
         }
     }
+
+    let can_refresh_inlay_hints = p
+        .capabilities
+        .workspace
+        .and_then(|w| w.inlay_hint?.refresh_support)
+        .unwrap_or(false);
+    context
+        .can_refresh_inlay_hints
+        .store(can_refresh_inlay_hints, Ordering::Relaxed);
 
     // Some clients do not support multiple folders.
     #[allow(deprecated)]
@@ -53,6 +62,7 @@ pub async fn initialize<E: Environment>(
     }
 
     Ok(InitializeResult {
+        offset_encoding: None,
         capabilities: ServerCapabilities {
             workspace: Some(WorkspaceServerCapabilities {
                 workspace_folders: Some(WorkspaceFoldersServerCapabilities {
@@ -86,6 +96,7 @@ pub async fn initialize<E: Environment>(
                     range: Some(true),
                 }),
             ),
+            inlay_hint_provider: Some(OneOf::Left(true)),
             signature_help_provider: Some(SignatureHelpOptions {
                 trigger_characters: Some(vec!["(".into(), ",".into()]),
                 ..SignatureHelpOptions::default()

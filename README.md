@@ -3,7 +3,7 @@
 
 Language server and VS Code extension for [Rhai](https://rhai.rs) scripts and definition files (`.d.rhai`).
 
-It supports the syntax of Rhai 1.28, except for custom syntax. The main features are completion, hover, signature help, go to definition, references, renaming, formatting, document symbols, and semantic highlighting.
+It supports the syntax of Rhai 1.28, except for custom syntax. The main features are completion, hover, signature help, inlay hints, go to definition, references, renaming, formatting, document symbols, and semantic highlighting.
 
 ## VS Code extension
 

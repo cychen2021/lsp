@@ -88,6 +88,8 @@ export class Client {
   #config;
   /** The latest diagnostics of each document. */
   diagnostics = new Map();
+  /** Methods of requests from the server. */
+  serverRequests = [];
   capabilities;
 
   /**
@@ -120,7 +122,7 @@ export class Client {
     const { capabilities } = await client.request("initialize", {
       processId: null,
       rootUri: rootUri ?? null,
-      capabilities: {},
+      capabilities: options.capabilities ?? {},
       initializationOptions: options.initializationOptions,
       workspaceFolders: rootUri ? [{ uri: rootUri, name: "test" }] : null,
     });
@@ -135,6 +137,9 @@ export class Client {
       this.#server.send({ jsonrpc: "2.0", id: message.id, result });
     } else if (message.method === "textDocument/publishDiagnostics") {
       this.diagnostics.set(message.params.uri, message.params.diagnostics);
+    } else if (message.method && message.id !== undefined) {
+      this.serverRequests.push(message.method);
+      this.#server.send({ jsonrpc: "2.0", id: message.id, result: null });
     } else if (message.method === undefined) {
       const request = this.#requests.get(message.id);
       this.#requests.delete(message.id);

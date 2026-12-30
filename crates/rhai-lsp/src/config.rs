@@ -35,6 +35,7 @@ pub struct LspConfig {
     /// Use the definitions of the standard library that are part of the server.
     pub standard_library: bool,
     pub syntax: SyntaxConfig,
+    pub inlay_hints: InlayHintsConfig,
     pub debug: DebugConfig,
 }
 
@@ -43,6 +44,7 @@ impl Default for LspConfig {
         Self {
             standard_library: true,
             syntax: SyntaxConfig::default(),
+            inlay_hints: InlayHintsConfig::default(),
             debug: DebugConfig::default(),
         }
     }
@@ -68,6 +70,29 @@ impl Default for SyntaxConfig {
     fn default() -> Self {
         Self {
             semantic_tokens: true,
+        }
+    }
+}
+
+#[allow(clippy::struct_excessive_bools)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct InlayHintsConfig {
+    pub variable_types: bool,
+    pub closure_parameter_types: bool,
+    pub return_types: bool,
+    pub parameter_names: bool,
+    pub chained_calls: bool,
+}
+
+impl Default for InlayHintsConfig {
+    fn default() -> Self {
+        Self {
+            variable_types: true,
+            closure_parameter_types: true,
+            return_types: true,
+            parameter_names: false,
+            chained_calls: false,
         }
     }
 }
