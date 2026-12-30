@@ -170,20 +170,34 @@ a.x
     assert.equal(await request(document), null);
   });
 
-  test("they are requested again after changes of other files", async () => {
+  test("they are requested again after changes", { timeout: 20_000 }, async () => {
     await start(all, {}, {
       capabilities: { workspace: { inlayHint: { refreshSupport: true } } },
     });
     const document = client.open("main.rhai", 'import "lib" as m;\nlet a = m::f();');
     client.open("lib.rhai", "fn f() { 1 }");
     const method = "workspace/inlayHint/refresh";
-    while (!client.serverRequests.includes(method)) {
-      await new Promise(resolve => setTimeout(resolve, 10));
-    }
+    const refreshed = async () => {
+      while (!client.serverRequests.includes(method)) {
+        await new Promise(resolve => setTimeout(resolve, 10));
+      }
+      client.serverRequests.length = 0;
+    };
+    await refreshed();
     assert.equal(
       show(document.text, await request(document)),
       'import "lib" as m;\nlet a«: int» = m::f();'
     );
+
+    client.change("lib.rhai", 'fn f() { "a" }');
+    await refreshed();
+    assert.equal((await request(document))[0].label, ": string");
+
+    client.notify("workspace/didChangeConfiguration", {
+      settings: { rhai: { inlayHints: none } },
+    });
+    await refreshed();
+    assert.deepEqual(await request(document), []);
   });
 
   test("clients that cannot request them again", async () => {
