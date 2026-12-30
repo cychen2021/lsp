@@ -54,6 +54,10 @@ Then set `"rhai.executable.bundled": false`. The executable is searched in the `
 
 The included definitions of the standard library are not files on the disk. Clients that support go to definition for them have to set `standardDefinitions: true` in the initialization options, and request the content of `rhai-standard:` URIs with `rhai/standardDefinitions`, the parameters are `{ uri }` and the result is `{ text }`.
 
+## Neovim plugin
+
+See [`editors/nvim`](editors/nvim).
+
 ## Requirements
 
 - Stable Rust toolchain (e.g. via [rustup](https://rustup.rs/))
