@@ -23,3 +23,7 @@ The types of variables, parameters of closures, and return values are shown in t
 ## Language server
 
 The extension contains a language server that works on every platform. Set `rhai.executable.bundled` to `false` to use a native `rhai` executable from the `PATH`, or the one in `rhai.executable.path`.
+
+## Credits
+
+The icon of Rhai files (`assets/rhai-file.png`) is from [vscode-rhai](https://github.com/rhaiscript/vscode-rhai), licensed under the [MPL 2.0](https://github.com/rhaiscript/vscode-rhai/blob/8dc915b5a098a042736e8e75ba2e9977d0a8018c/LICENSE).

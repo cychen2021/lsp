@@ -166,6 +166,10 @@
         "filenames": [],
         "filenamePatterns": [],
         "mimetypes": [],
+        "icon": {
+          "light": "./assets/rhai-file.png",
+          "dark": "./assets/rhai-file.png"
+        },
         "configuration": "./syntax/rhai.configuration.json"
       }
     ],

@@ -8,4 +8,5 @@
 - The definitions of the standard library are included.
 - Inlay hints for types, names of parameters, and chained calls.
 - Semantic highlighting for all names.
+- An icon for Rhai files.
 - The language server is bundled for all platforms (WebAssembly), a native executable is still supported.
